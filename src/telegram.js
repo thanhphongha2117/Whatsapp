@@ -23,6 +23,50 @@ export function createTimeoutSignal(timeoutMs) {
   return controller.signal;
 }
 
+/**
+ * Kiểm tra lỗi Telegram/mạng có phải lỗi tạm thời có thể thử lại hay không
+ * @param {Error|any} err
+ * @returns {boolean}
+ */
+export function isTransientTelegramError(err) {
+  const msg = String(err?.message || err || '');
+  const code = String(err?.code || err?.cause?.code || '');
+  if (/Telegram API Error \[.*\]:.*\(code:\s*(400|401|403|404)\)/i.test(msg)) {
+    return false;
+  }
+  return (
+    /fetch failed|network|timeout|timed out|abort|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|UND_ERR_|socket|502|503|504|429/i.test(
+      `${msg} ${code}`
+    ) || !/Telegram API Error/i.test(msg)
+  );
+}
+
+/**
+ * Thực thi thao tác gọi Telegram API kèm cơ chế tự động thử lại (backoff)
+ * @param {Function} fn
+ * @param {object} [options]
+ * @returns {Promise<any>}
+ */
+export async function withTelegramRetry(fn, { maxAttempts = 4, baseDelayMs = 3000, maxDelayMs = 15000, onRetry = null } = {}) {
+  let lastErr = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await fn(attempt);
+    } catch (err) {
+      lastErr = err;
+      if (attempt >= maxAttempts || !isTransientTelegramError(err)) {
+        throw err;
+      }
+      const delayMs = Math.min(maxDelayMs, baseDelayMs * Math.pow(2, attempt - 1));
+      if (onRetry) {
+        onRetry(err, attempt, delayMs);
+      }
+      await new Promise((r) => setTimeout(r, delayMs));
+    }
+  }
+  throw lastErr;
+}
+
 export class TelegramBot {
   /**
    * @param {string} token
@@ -206,17 +250,29 @@ export class TelegramBot {
     onMessage = null,
     onCallbackQuery = null,
     onError = null,
+    onPollSuccess = null,
     pollTimeout = 25,
     retryDelayMs = 3000,
+    maxRetryDelayMs = 30000,
   } = {}) {
     this.polling = true;
     let offset = db ? getTelegramOffset(db) : 0;
+    let consecutiveErrors = 0;
 
     console.log(`🤖 Telegram Bot đang lắng nghe tin nhắn... (offset ban đầu: ${offset})`);
 
     while (this.polling) {
       try {
         const updates = await this.getUpdates(offset, pollTimeout);
+        const prevErrors = consecutiveErrors;
+        consecutiveErrors = 0;
+        if (onPollSuccess) {
+          try {
+            await onPollSuccess({ updatesCount: Array.isArray(updates) ? updates.length : 0, recoveredFromErrors: prevErrors });
+          } catch {
+            // Bỏ qua lỗi callback healthcheck phụ
+          }
+        }
         if (Array.isArray(updates) && updates.length > 0) {
           // Xử lý update trong một batch theo update_id tăng dần (Requirement 3)
           updates.sort((a, b) => a.update_id - b.update_id);
@@ -254,7 +310,7 @@ export class TelegramBot {
                 setTelegramOffset(db, offset);
               }
               if (onError) {
-                onError(handlerErr, update);
+                onError(handlerErr, update, consecutiveErrors);
               } else {
                 console.warn(`⚠️ Lỗi xử lý update #${update.update_id}:`, handlerErr.message);
               }
@@ -264,12 +320,16 @@ export class TelegramBot {
         }
       } catch (err) {
         if (!this.polling) break;
+        consecutiveErrors++;
         if (onError) {
-          onError(err);
+          onError(err, null, consecutiveErrors);
         } else {
           console.warn('⚠️ Lỗi polling Telegram (sẽ thử lại sau 3s):', err.message);
         }
-        await new Promise((r) => setTimeout(r, retryDelayMs));
+        const waitMs = consecutiveErrors <= 1
+          ? retryDelayMs
+          : Math.min(maxRetryDelayMs, retryDelayMs * Math.pow(2, Math.min(consecutiveErrors - 1, 4)));
+        await new Promise((r) => setTimeout(r, waitMs));
       }
     }
   }

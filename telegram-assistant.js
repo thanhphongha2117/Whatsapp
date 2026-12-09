@@ -16,6 +16,10 @@ import {
   addTrustedUser,
   removeTrustedUser,
   getTrustedUsers,
+  updateTelegramHealth,
+  enqueueWhatsAppAlert,
+  getBotState,
+  setBotState,
 } from './src/database.js';
 import { handleConfirmationCallback, handleCustomConfirmationText } from './src/confirmation.js';
 import ExcelJS from 'exceljs';
@@ -534,13 +538,73 @@ export async function startAssistant({
   console.log(`👤 Quản trị viên: ${allowedChatId || 'Chưa thiết lập'}`);
   console.log(`🔑 Mã bảo mật hiện tại: ${config.TELEGRAM_PASSCODE || 'kt2026'}`);
 
+  let lastHealthWriteMs = 0;
+  const HEALTH_WRITE_INTERVAL_MS = 30000;
+  const OUTAGE_ALERT_THRESHOLD = 15;
+  const OUTAGE_ALERT_COOLDOWN_MS = 4 * 60 * 60 * 1000;
+  const fallbackRecipient = config.REPORT_RECIPIENT || 'Bố Công Gấu ôtô';
+
+  if (targetDb) {
+    try {
+      updateTelegramHealth(targetDb, { ok: true, pid: process.pid });
+      lastHealthWriteMs = Date.now();
+    } catch {}
+  }
+
   // Bắt đầu lắng nghe tin nhắn Telegram dạng long-polling với db để lưu offset (Requirement 2 & caller)
   return bot.startPolling({
     db: targetDb,
     onMessage: (msg) => handleMessage(msg, targetDb, bot, targetExcelPath),
     onCallbackQuery: (query) => handleCallbackQuery(query, targetDb, bot, targetExcelPath),
-    onError: (err) => {
+    onPollSuccess: ({ recoveredFromErrors }) => {
+      if (!targetDb) return;
+      const nowMs = Date.now();
+      if (recoveredFromErrors > 0 || nowMs - lastHealthWriteMs >= HEALTH_WRITE_INTERVAL_MS) {
+        updateTelegramHealth(targetDb, { ok: true, pid: process.pid, nowMs });
+        lastHealthWriteMs = nowMs;
+      }
+      if (recoveredFromErrors > 0 && getBotState(targetDb, 'telegram_outage_notified', '0') === '1') {
+        setBotState(targetDb, 'telegram_outage_notified', '0');
+        enqueueWhatsAppAlert(targetDb, {
+          alertKey: 'telegram_polling_recovered',
+          recipient: fallbackRecipient,
+          message:
+            `✅ *[THÔNG BÁO HỒI PHỤC TELEGRAM]*\n` +
+            `Kết nối Telegram Bot đã hoạt động lại bình thường lúc ${new Date().toLocaleString('vi-VN')} (sau ${recoveredFromErrors} lần lỗi liên tiếp).`,
+        });
+      }
+    },
+    onError: (err, update, consecutiveErrors = 0) => {
       console.warn('⚠️ Lỗi polling Telegram (sẽ thử lại sau 3s):', err.message);
+      if (!targetDb || update) return;
+      const nowMs = Date.now();
+      if (consecutiveErrors === 1 || consecutiveErrors % 5 === 0 || nowMs - lastHealthWriteMs >= HEALTH_WRITE_INTERVAL_MS) {
+        updateTelegramHealth(targetDb, {
+          ok: false,
+          error: err?.message || String(err),
+          consecutiveErrors,
+          pid: process.pid,
+          nowMs,
+        });
+        lastHealthWriteMs = nowMs;
+      }
+      if (consecutiveErrors >= OUTAGE_ALERT_THRESHOLD) {
+        const queuedId = enqueueWhatsAppAlert(targetDb, {
+          alertKey: 'telegram_polling_down',
+          recipient: fallbackRecipient,
+          cooldownMs: OUTAGE_ALERT_COOLDOWN_MS,
+          nowMs,
+          message:
+            `⚠️ *[CẢNH BÁO MẤT KẾT NỐI TELEGRAM BOT]*\n` +
+            `• Thời điểm: ${new Date().toLocaleString('vi-VN')}\n` +
+            `• Tình trạng: Bot Telegram bị lỗi polling ${consecutiveErrors} lần liên tiếp.\n` +
+            `• Chi tiết lỗi: ${String(err?.message || err).slice(0, 200)}\n` +
+            `• Xử lý: Hệ thống vẫn tự động thử kết nối lại và Watchdog sẽ khởi động lại tiến trình nếu bị treo.`,
+        });
+        if (queuedId) {
+          setBotState(targetDb, 'telegram_outage_notified', '1');
+        }
+      }
     },
   });
 }

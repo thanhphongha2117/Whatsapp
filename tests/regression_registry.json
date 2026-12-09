@@ -53,6 +53,13 @@
       "covers": ["TELEGRAM-POLLING", "OFFSET-PERSISTENCE", "IDEMPOTENCY"]
     },
     {
+      "id": "TG-RECOVERY",
+      "name": "Tự hồi phục Telegram Bot, retry báo cáo & dự phòng WhatsApp (Bố Công Gấu ôtô)",
+      "file": "tests/telegram_recovery.test.js",
+      "blocking": true,
+      "covers": ["TELEGRAM-RETRY", "HEARTBEAT-WATCHDOG", "WHATSAPP-FALLBACK"]
+    },
+    {
       "id": "NHOM-1A",
       "name": "Nhóm 1A: Chống xóa trắng Excel khi EBUSY/EPERM (BUG-01 & BUG-02)",
       "file": "tests/test_nhom_1a.js",

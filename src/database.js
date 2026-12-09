@@ -77,6 +77,18 @@ export function initDB(dbPath) {
       value       TEXT,
       updated_at  TEXT DEFAULT CURRENT_TIMESTAMP
     );
+
+    CREATE TABLE IF NOT EXISTS whatsapp_alert_queue (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      alert_key     TEXT,
+      recipient     TEXT,
+      message       TEXT NOT NULL,
+      status        TEXT DEFAULT 'pending',
+      error_detail  TEXT,
+      created_at    TEXT DEFAULT CURRENT_TIMESTAMP,
+      sent_at       TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_wa_alert_status ON whatsapp_alert_queue(status);
   `);
 
   
@@ -935,6 +947,215 @@ export function setTelegramOffset(db, offset) {
 }
 
 /**
+ * Đọc một khóa bất kỳ từ bảng bot_state
+ * @param {Database.Database} db
+ * @param {string} key
+ * @param {any} [defaultValue]
+ * @returns {string|null}
+ */
+export function getBotState(db, key, defaultValue = null) {
+  if (!db || !key) return defaultValue;
+  try {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS bot_state (
+        key         TEXT PRIMARY KEY,
+        value       TEXT,
+        updated_at  TEXT DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    const row = db.prepare('SELECT value FROM bot_state WHERE key = ?').get(String(key));
+    if (row && row.value !== undefined && row.value !== null) {
+      return row.value;
+    }
+  } catch (err) {
+    console.warn(`⚠️ Lỗi khi đọc bot_state[${key}]:`, err.message);
+  }
+  return defaultValue;
+}
+
+/**
+ * Ghi một khóa bất kỳ vào bảng bot_state
+ * @param {Database.Database} db
+ * @param {string} key
+ * @param {string|number|boolean} value
+ */
+export function setBotState(db, key, value) {
+  if (!db || !key) return;
+  try {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS bot_state (
+        key         TEXT PRIMARY KEY,
+        value       TEXT,
+        updated_at  TEXT DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    db.prepare(`
+      INSERT INTO bot_state (key, value, updated_at)
+      VALUES (?, ?, CURRENT_TIMESTAMP)
+      ON CONFLICT(key) DO UPDATE SET
+        value = excluded.value,
+        updated_at = CURRENT_TIMESTAMP
+    `).run(String(key), String(value));
+  } catch (err) {
+    console.warn(`⚠️ Lỗi khi lưu bot_state[${key}]:`, err.message);
+  }
+}
+
+/**
+ * Cập nhật trạng thái sức khỏe (heartbeat) của Telegram Bot trong SQLite
+ * @param {Database.Database} db
+ * @param {object} info
+ */
+export function updateTelegramHealth(db, info = {}) {
+  if (!db) return null;
+  const nowMs = typeof info.nowMs === 'number' ? info.nowMs : Date.now();
+  const prev = getTelegramHealth(db) || {};
+  const ok = Boolean(info.ok);
+  const next = {
+    pid: info.pid || prev.pid || null,
+    lastOkAt: ok ? nowMs : (prev.lastOkAt || null),
+    lastErrorAt: ok ? (prev.lastErrorAt || null) : nowMs,
+    lastError: ok ? null : (info.error ? String(info.error).slice(0, 300) : (prev.lastError || null)),
+    consecutiveErrors: ok ? 0 : (typeof info.consecutiveErrors === 'number' ? info.consecutiveErrors : ((prev.consecutiveErrors || 0) + 1)),
+    updatedAt: nowMs,
+  };
+  setBotState(db, 'telegram_health', JSON.stringify(next));
+  return next;
+}
+
+/**
+ * Đọc trạng thái sức khỏe (heartbeat) của Telegram Bot từ SQLite
+ * @param {Database.Database} db
+ * @returns {object|null}
+ */
+export function getTelegramHealth(db) {
+  if (!db) return null;
+  const raw = getBotState(db, 'telegram_health', null);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+function ensureWhatsAppAlertQueueTable(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS whatsapp_alert_queue (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      alert_key     TEXT,
+      recipient     TEXT,
+      message       TEXT NOT NULL,
+      status        TEXT DEFAULT 'pending',
+      error_detail  TEXT,
+      created_at    TEXT DEFAULT CURRENT_TIMESTAMP,
+      sent_at       TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_wa_alert_status ON whatsapp_alert_queue(status);
+  `);
+}
+
+/**
+ * Đưa một thông báo dự phòng vào hàng đợi gửi qua WhatsApp (có chống trùng & cooldown)
+ * @param {Database.Database} db
+ * @param {object} params
+ * @returns {number|null} ID bản ghi mới hoặc null nếu bị bỏ qua do trùng/cooldown
+ */
+export function enqueueWhatsAppAlert(db, {
+  alertKey = '',
+  recipient = 'Bố Công Gấu ôtô',
+  message,
+  cooldownMs = 0,
+  nowMs = Date.now(),
+} = {}) {
+  if (!db || !message) return null;
+  try {
+    ensureWhatsAppAlertQueueTable(db);
+    const keyStr = String(alertKey || '');
+    if (keyStr) {
+      const pendingDup = db.prepare(
+        "SELECT id FROM whatsapp_alert_queue WHERE alert_key = ? AND status = 'pending' LIMIT 1"
+      ).get(keyStr);
+      if (pendingDup) return null;
+
+      if (cooldownMs > 0) {
+        const lastRaw = getBotState(db, `wa_alert_cooldown:${keyStr}`, null);
+        const lastMs = lastRaw ? parseInt(lastRaw, 10) : 0;
+        if (lastMs && nowMs - lastMs < cooldownMs) {
+          return null;
+        }
+      }
+    }
+
+    const res = db.prepare(`
+      INSERT INTO whatsapp_alert_queue (alert_key, recipient, message, status)
+      VALUES (?, ?, ?, 'pending')
+    `).run(keyStr, String(recipient || 'Bố Công Gấu ôtô'), String(message));
+
+    if (keyStr) {
+      setBotState(db, `wa_alert_cooldown:${keyStr}`, String(nowMs));
+    }
+    return Number(res.lastInsertRowid);
+  } catch (err) {
+    console.warn('⚠️ Lỗi khi đưa cảnh báo vào hàng đợi WhatsApp:', err.message);
+    return null;
+  }
+}
+
+/**
+ * Lấy danh sách thông báo WhatsApp đang chờ gửi
+ * @param {Database.Database} db
+ * @returns {Array<object>}
+ */
+export function getPendingWhatsAppAlerts(db) {
+  if (!db) return [];
+  try {
+    ensureWhatsAppAlertQueueTable(db);
+    return db.prepare("SELECT * FROM whatsapp_alert_queue WHERE status = 'pending' ORDER BY id ASC").all();
+  } catch (err) {
+    console.warn('⚠️ Lỗi đọc hàng đợi WhatsApp:', err.message);
+    return [];
+  }
+}
+
+/**
+ * Đánh dấu thông báo WhatsApp đã gửi thành công
+ * @param {Database.Database} db
+ * @param {number} id
+ */
+export function markWhatsAppAlertSent(db, id) {
+  if (!db || !id) return;
+  try {
+    ensureWhatsAppAlertQueueTable(db);
+    db.prepare(
+      "UPDATE whatsapp_alert_queue SET status = 'sent', sent_at = CURRENT_TIMESTAMP, error_detail = NULL WHERE id = ?"
+    ).run(id);
+  } catch (err) {
+    console.warn('⚠️ Lỗi cập nhật trạng thái đã gửi cảnh báo WhatsApp:', err.message);
+  }
+}
+
+/**
+ * Ghi nhận lỗi khi gửi thông báo WhatsApp (giữ pending nếu vẫn muốn thử lại hoặc đánh dấu failed)
+ * @param {Database.Database} db
+ * @param {number} id
+ * @param {string} errorDetail
+ * @param {boolean} [markFailed]
+ */
+export function markWhatsAppAlertFailed(db, id, errorDetail = '', markFailed = false) {
+  if (!db || !id) return;
+  try {
+    ensureWhatsAppAlertQueueTable(db);
+    const nextStatus = markFailed ? 'failed' : 'pending';
+    db.prepare(
+      'UPDATE whatsapp_alert_queue SET status = ?, error_detail = ? WHERE id = ?'
+    ).run(nextStatus, String(errorDetail || '').slice(0, 500), id);
+  } catch (err) {
+    console.warn('⚠️ Lỗi ghi nhận lỗi gửi cảnh báo WhatsApp:', err.message);
+  }
+}
+
+/**
  * Chuyển trạng thái các tin nhắn từ 'pending_excel' sang 'done' sau khi đã lưu Excel thành công
  * @param {Database.Database} db
  * @param {Array<string>} msgIds
@@ -986,4 +1207,12 @@ export default {
   getTrustedUsers,
   getTelegramOffset,
   setTelegramOffset,
+  getBotState,
+  setBotState,
+  updateTelegramHealth,
+  getTelegramHealth,
+  enqueueWhatsAppAlert,
+  getPendingWhatsAppAlerts,
+  markWhatsAppAlertSent,
+  markWhatsAppAlertFailed,
 };

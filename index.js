@@ -30,6 +30,10 @@ import {
   getSessionAuditStats,
   createPendingConfirmation,
   getPendingExcelMessages,
+  getPendingWhatsAppAlerts,
+  markWhatsAppAlertSent,
+  markWhatsAppAlertFailed,
+  enqueueWhatsAppAlert,
   close as closeDB,
 } from './src/database.js';
 import { initExcel, appendRecords, saveExcel, readExcelForReport, revokeRecordInExcel, findRecordInExcel } from './src/excel.js';
@@ -47,6 +51,47 @@ const SCROLL_DAYS = daysArg
 
 const KEEP_OPEN = args.includes('--keep-open');
 const DRY_RUN = args.includes('--dry-run');
+
+/**
+ * Xả hàng đợi cảnh báo/báo cáo dự phòng qua WhatsApp (khi Telegram bị lỗi hoặc watchdog tái khởi động)
+ * @param {object} db
+ * @param {import('puppeteer-core').Page} page
+ * @param {object} [cfg]
+ * @param {object} [deps]
+ * @returns {Promise<number>}
+ */
+export async function flushWhatsAppAlertQueue(db, page, cfg = config, deps = {}) {
+  if (!db || !page) return 0;
+  const pending = getPendingWhatsAppAlerts(db);
+  if (!pending || pending.length === 0) return 0;
+
+  const openGroupFn = deps.openGroupFn || openGroup;
+  const sendMsgFn = deps.sendMsgFn || sendReportToWhatsApp;
+  const defaultRecipient = cfg.REPORT_RECIPIENT || 'Bố Công Gấu ôtô';
+
+  console.log(`\n📨 Phát hiện ${pending.length} thông báo dự phòng đang chờ gửi qua WhatsApp...`);
+  let sentCount = 0;
+  let openedRecipient = null;
+
+  for (const item of pending) {
+    const recipient = item.recipient || defaultRecipient;
+    try {
+      if (openedRecipient !== recipient) {
+        await openGroupFn(page, recipient, cfg);
+        openedRecipient = recipient;
+      }
+      await sendMsgFn(page, item.message);
+      markWhatsAppAlertSent(db, item.id);
+      sentCount++;
+      console.log(`✅ Đã gửi thông báo dự phòng #${item.id} qua WhatsApp tới "${recipient}".`);
+    } catch (err) {
+      openedRecipient = null;
+      markWhatsAppAlertFailed(db, item.id, err?.message || String(err), false);
+      console.warn(`⚠️ Chưa gửi được thông báo dự phòng #${item.id} qua WhatsApp:`, err.message);
+    }
+  }
+  return sentCount;
+}
 
 /**
  * Gửi cảnh báo sự cố khẩn cấp tới Telegram của Quản trị viên khi phiên quét gặp lỗi
@@ -718,6 +763,15 @@ export async function main(options = {}) {
       console.log('\nℹ️ Không có dữ liệu mới nào cần ghi vào Excel.');
     }
 
+    // 6b. Xả hàng đợi thông báo dự phòng qua WhatsApp (nếu Telegram từng lỗi hoặc có báo cáo chờ gửi)
+    if (!dryRun && page && db) {
+      try {
+        await flushWhatsAppAlertQueue(db, page, config);
+      } catch (waQueueErr) {
+        console.warn('⚠️ Lỗi khi xử lý hàng đợi thông báo dự phòng WhatsApp:', waQueueErr.message);
+      }
+    }
+
     // 7. Tổng kết phiên chạy
     const durationSec = ((Date.now() - startTime) / 1000).toFixed(1);
     const finalCount = getProcessedCount(db);
@@ -761,9 +815,35 @@ export async function main(options = {}) {
       });
     }
     process.exitCode = 1;
+    let telAlertSent = false;
     try {
-      await sendIncidentAlertToTelegram(fatalErr);
+      telAlertSent = await sendIncidentAlertToTelegram(fatalErr);
     } catch {}
+    if (!telAlertSent && !dryRun && db) {
+      const recipient = config.REPORT_RECIPIENT || 'Bố Công Gấu ôtô';
+      const waIncidentMsg =
+        `🚨 *[CẢNH BÁO SỰ CỐ QUÉT WHATSAPP - TELEGRAM KHÔNG GỬI ĐƯỢC]*\n` +
+        `• Thời điểm: ${new Date().toLocaleString('vi-VN')}\n` +
+        `• Lỗi hệ thống: ${String(fatalErr?.message || fatalErr).slice(0, 300)}\n` +
+        `• Ghi chú: Hệ thống đã thử báo qua Telegram nhưng thất bại nên chuyển thông báo qua WhatsApp.`;
+      let waSentDirect = false;
+      if (page) {
+        try {
+          await openGroup(page, recipient, config);
+          await sendReportToWhatsApp(page, waIncidentMsg);
+          waSentDirect = true;
+          console.log(`📢 Đã gửi cảnh báo sự cố dự phòng qua WhatsApp tới "${recipient}".`);
+        } catch {}
+      }
+      if (!waSentDirect) {
+        enqueueWhatsAppAlert(db, {
+          alertKey: `fatal_incident_${new Date().toISOString().slice(0, 13)}`,
+          recipient,
+          cooldownMs: 60 * 60 * 1000,
+          message: waIncidentMsg,
+        });
+      }
+    }
     throw fatalErr;
   } finally {
     if (db) closeDB(db);
@@ -783,4 +863,4 @@ if (isDirectRun) {
   main().catch(() => {});
 }
 
-export default { main, sendIncidentAlertToTelegram };
+export default { main, sendIncidentAlertToTelegram, flushWhatsAppAlertQueue };
