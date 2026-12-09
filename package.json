@@ -1,0 +1,24 @@
+{
+  "name": "whatsapp-waste-tracker",
+  "version": "3.0.0",
+  "description": "Tự động trích xuất dữ liệu chứng từ chất thải từ WhatsApp bằng Puppeteer + Gemini Vision API",
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "report": "node report.js",
+    "setup": "node setup.js",
+    "test": "node tests/run_all_regressions.js",
+    "test:replay": "node tests/replay_failed_cases.js",
+    "gallery:sync": "node scripts/sync_error_gallery.js"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.7.0",
+    "dotenv": "^16.4.7",
+    "exceljs": "^4.4.0",
+    "puppeteer-core": "^23.9.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

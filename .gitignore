@@ -1,0 +1,36 @@
+# Secrets & local environment
+.env
+.env.*
+!.env.example
+
+# Dependencies
+node_modules/
+
+# Production runtime data, databases, Excel & browser profiles
+data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.xlsx
+*.xls
+*.lock
+
+# Logs, scratch & external sample folders
+logs/
+scratch/
+File du lieu ben ngoai/
+
+# Test temporary artifacts & reports
+tests/temp_*/
+tests/.tmp_*
+tests/artifacts_*/
+tests/sandbox_*/
+tests/last_regression_report.json
+
+# Binaries, backups & stray files
+*.exe
+*.bak
+*.bak_*
+*.docx
+=

@@ -1,0 +1,88 @@
+{
+  "schemaVersion": "1.0.0",
+  "project": "whatsapp1",
+  "description": "Sổ đăng ký tập trung các lỗi quá khứ và bộ kiểm thử hồi quy bắt buộc phải PASS trước khi phát hành code mới.",
+  "suites": [
+    {
+      "id": "CORE-UNIT",
+      "name": "Kiểm thử đơn vị các module cốt lõi",
+      "file": "test.js",
+      "blocking": true,
+      "covers": ["config", "database", "classifier", "excel", "reporter", "processor", "query", "resolveTripDate"]
+    },
+    {
+      "id": "MUC-1",
+      "name": "Mục 1: Thứ tự cam kết SQLite sau Excel & Khôi phục pending_excel",
+      "file": "tests/muc1.test.js",
+      "blocking": true,
+      "covers": ["COMMIT-ORDER", "PENDING-EXCEL-RECOVERY"]
+    },
+    {
+      "id": "MUC-2",
+      "name": "Mục 2: Chặn số chưa xác nhận (<= 35kg / nghi vấn) vào Excel chính",
+      "file": "tests/muc2.test.js",
+      "blocking": true,
+      "covers": ["SUSPECT-THRESHOLD-35KG", "TELEGRAM-CONFIRMATION"]
+    },
+    {
+      "id": "MUC-3",
+      "name": "Mục 3: Ghép ảnh tin nhắn & Kiểm soát đủ lịch sử đến T_start",
+      "file": "tests/muc3.test.js",
+      "blocking": true,
+      "covers": ["IMAGE-PAIRING", "T_START-COMPLETENESS"]
+    },
+    {
+      "id": "MUC-4",
+      "name": "Mục 4: Chuẩn hóa khối lượng (1m3=1000kg) & Ngày ISO",
+      "file": "tests/muc4.test.js",
+      "blocking": true,
+      "covers": ["UNIT-CONVERSION", "DATE-NORMALIZATION"]
+    },
+    {
+      "id": "MUC-5",
+      "name": "Mục 5: Truy vấn ngôn ngữ tự nhiên & Tách R/TH khỏi nước thải",
+      "file": "tests/muc5.test.js",
+      "blocking": true,
+      "covers": ["R-TH-EXCLUSION", "NATURAL-QUERY"]
+    },
+    {
+      "id": "MUC-6",
+      "name": "Mục 6: Telegram polling, offset, idempotency & quyền user",
+      "file": "tests/muc6.test.js",
+      "blocking": true,
+      "covers": ["TELEGRAM-POLLING", "OFFSET-PERSISTENCE", "IDEMPOTENCY"]
+    },
+    {
+      "id": "NHOM-1A",
+      "name": "Nhóm 1A: Chống xóa trắng Excel khi EBUSY/EPERM (BUG-01 & BUG-02)",
+      "file": "tests/test_nhom_1a.js",
+      "blocking": true,
+      "covers": ["ERR-08", "BUG-01", "BUG-02"]
+    },
+    {
+      "id": "PAST-ERRORS",
+      "name": "Hồi quy các lỗi kinh niên quá khứ & Cơ chế ghi/chạy lại lỗi (Failed-Case Replay)",
+      "file": "tests/past_errors.test.js",
+      "blocking": true,
+      "covers": ["ERR-01", "ERR-02", "ERR-03", "ERR-04", "ERR-05", "ERR-06", "ERR-07", "ERR-08", "FAILED-CASE-RECORDER", "FAILED-CASE-REPLAY", "USER-FEEDBACK-CASES"]
+    }
+  ],
+  "userFeedbackCasesFile": "tests/user_feedback_cases.json",
+  "trackedKnownBugs": [
+    { "id": "ERR-01", "title": "Regex dùng \\b sau ký tự tiếng Việt có dấu", "status": "fixed_guarded" },
+    { "id": "ERR-02", "title": "Double-escape \\\\s trong RegExp literal", "status": "fixed_guarded" },
+    { "id": "ERR-03", "title": "Regex xóa biển số nuốt nhầm khối lượng (4800 / 4800 kg / xe 04155 là 4800)", "status": "fixed_guarded" },
+    { "id": "ERR-04", "title": "Nhốt bộ lọc giờ vào nhánh if (!startDate)", "status": "fixed_guarded" },
+    { "id": "ERR-05", "title": "Mất Cột 12 ẩn Msg ID (dedup) trên Excel", "status": "fixed_guarded" },
+    { "id": "ERR-06", "title": "Thiếu kiểm soát giá trị biên thời gian (25h, phút 75, end < start)", "status": "fixed_guarded" },
+    { "id": "ERR-07", "title": "Đảo lộn khung giờ cố định của Ca làm việc (Shift Hijacking)", "status": "fixed_guarded" },
+    { "id": "ERR-08", "title": "Nguy cơ xóa trắng Workbook khi file bị khóa EBUSY", "status": "fixed_guarded" },
+    { "id": "ERR-09", "title": "Va chạm Cột 12 & Nuốt dòng chứng từ đa chất thải (Multi-item)", "status": "open_directive_audit_only" },
+    { "id": "ERR-10", "title": "Lệch năm trích xuất từ Gemini OCR (2024 vs 2026)", "status": "open_directive_audit_only" },
+    { "id": "UF-01", "title": "Góp ý QL: Chất thải rắn (giẻ lau dính dầu, nhựa, bao bì, cặn sơn, than hoạt tính, RTSH) thiếu chữ R", "status": "fixed_guarded" },
+    { "id": "UF-02", "title": "Góp ý QL: Ca 25/11 16:36 'Vật liệu lọc (Than hoạt tính)' phải gắn chữ R", "status": "fixed_guarded" },
+    { "id": "UF-03", "title": "Góp ý QL: Phiếu 02/12 In Minh Đức — ghép tin dưới ảnh, tách Mã CTNH Cột F, chặn trọng lượng > 15 tấn (R25965)", "status": "fixed_guarded" },
+    { "id": "UF-04", "title": "Góp ý QL: Xe hút duy nhất 99C-09755 (9755, 09755, 99*-09755)", "status": "fixed_guarded" },
+    { "id": "UF-05", "title": "Góp ý QL: Đồng nhất biển số viết tắt 99C-12149 (12149) và các xe cố định khác", "status": "fixed_guarded" }
+  ]
+}

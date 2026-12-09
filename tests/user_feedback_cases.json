@@ -1,0 +1,171 @@
+{
+  "schemaVersion": "1.0.0",
+  "description": "Kho lỗi từ góp ý thực tế của người dùng/quản lý. Mọi góp ý đều được xem là Lỗi, đồng bộ vào thư mục data/ho_so_loi/ và bắt buộc PASS khi chạy replay / regression gate.",
+  "cases": [
+    {
+      "caseKey": "uf_01_solid_missing_r",
+      "category": "user_feedback_solid_r",
+      "sourceModule": "user_feedback:07-12-2026",
+      "reportedBy": "Quản lý / Người dùng",
+      "feedbackDate": "2026-12-07",
+      "msgId": "3A2494F64EA3FF9485E8",
+      "date": "13/11/2026",
+      "time": "15:32",
+      "sender": "Cty Shining STAR",
+      "source": "Cty Shining STAR",
+      "plateNumber": "99C-08173",
+      "wasteName": "Găng tay, giẻ lau dính dầu; Nhựa thải; Bao bì; Cặn sơn; Than hoạt tính thải; Chất thải rắn sinh hoạt",
+      "extractedSummary": "Trước sửa: 18 dòng chất thải rắn bị mất chữ R (VD: 300 kg thay vì R300 kg) -> cộng nhầm vào nước thải",
+      "text": "Góp ý quản lý: Chất thải rắn bị thiếu tiền tố R, phải gắn R để tách khỏi tổng nước thải",
+      "errorMessage": "Các mặt hàng chất thải rắn (găng tay/giẻ lau dính dầu, kim loại nhiễm dầu, nhựa thải, bao bì, cặn sơn, than hoạt tính, rác sinh hoạt) bị ghi thiếu tiền tố \"R\" nên bị cộng nhầm vào tổng lượng nước thải.",
+      "expectedBehavior": "Mọi chất thải rắn phải được tự động gắn tiền tố \"R\" (trừ xe bồn công ty hoặc chất lỏng như Dầu thải, Nước thải lẫn dầu) để tách khỏi tổng nước thải.",
+      "status": "fixed",
+      "regressionCheckId": "FC-05",
+      "replaySpec": {
+        "handler": "uf_solid_classification",
+        "items": [
+          { "id": "ROW_1278", "wasteName": "Găng tay, giẻ lau dính dầu", "weight": 300, "plateNumber": "99C-08173", "expectedPrefix": "R" },
+          { "id": "ROW_1289", "wasteName": "Than hoạt tính thải", "weight": 1369, "plateNumber": "99H-12748", "expectedPrefix": "R" },
+          { "id": "ROW_1291", "wasteName": "Nhựa thải nhiễm TPNH, nhựa JIG thải", "weight": 180, "plateNumber": "99H-12748", "expectedPrefix": "R" },
+          { "id": "ROW_1309", "wasteName": "Giẻ lau dính dầu", "weight": 340, "plateNumber": "99C-09921", "expectedPrefix": "R" },
+          { "id": "ROW_1321", "wasteName": "Bao bì thải dính yếu tố nguy hại", "weight": 50, "plateNumber": "12149", "expectedPrefix": "R" },
+          { "id": "ROW_1322", "wasteName": "Bao bì mềm thải dính CTNH", "weight": 220, "plateNumber": "12149", "expectedPrefix": "R" },
+          { "id": "ROW_1327", "wasteName": "Bao bì dính CTNH", "weight": 110, "plateNumber": "12149", "expectedPrefix": "R" },
+          { "id": "ROW_1334", "wasteName": "găng tay đã sử dụng", "weight": 17, "plateNumber": "", "expectedPrefix": "R" },
+          { "id": "ROW_1366", "wasteName": "Giẻ lau dính dầu (180202)", "weight": 2565, "plateNumber": "99H-16262", "expectedPrefix": "R" },
+          { "id": "ROW_1367", "wasteName": "Bao bì cứng thải dính TPNH nhựa (180103)", "weight": 80, "plateNumber": "99H-16262", "expectedPrefix": "R" },
+          { "id": "ROW_1368", "wasteName": "Bao bì cứng KL (180102)", "weight": 95, "plateNumber": "99H-16262", "expectedPrefix": "R" },
+          { "id": "ROW_1370", "wasteName": "Bao bì cứng bằng kim loại chứa TPNH", "weight": 30, "plateNumber": "99C-18851", "expectedPrefix": "R" },
+          { "id": "ROW_1371", "wasteName": "Cặn sơn", "weight": 303, "plateNumber": "99C-18851", "expectedPrefix": "R" },
+          { "id": "ROW_1374", "wasteName": "Kim loại magie nhiễm dầu", "weight": 405, "plateNumber": "99C-18851", "expectedPrefix": "R" },
+          { "id": "ROW_1380", "wasteName": "Chất thải rắn sinh hoạt", "weight": 1000, "plateNumber": "12436", "expectedPrefix": "R" },
+          { "id": "CTRL_OIL", "wasteName": "Dầu thải", "weight": 1460, "plateNumber": "29C-12345", "expectedPrefix": "" },
+          { "id": "CTRL_WATER_OIL", "wasteName": "Nước thải lẫn dầu", "weight": 4000, "plateNumber": "99C-04155", "expectedPrefix": "" },
+          { "id": "CTRL_TANKER", "wasteName": "Bao bì cứng thải bằng kim loại", "weight": 3985, "plateNumber": "99C-04155", "expectedPrefix": "" }
+        ]
+      }
+    },
+    {
+      "caseKey": "uf_02_than_hoat_tinh_25_11",
+      "category": "user_feedback_solid_r",
+      "sourceModule": "user_feedback:07-12-2026",
+      "reportedBy": "Quản lý / Người dùng",
+      "feedbackDate": "2026-12-07",
+      "msgId": "3AE7531B5D3C4C62AC0E",
+      "date": "25/11/2026",
+      "time": "16:36",
+      "sender": "Công ty Shing Star",
+      "source": "Công ty Shing Star",
+      "plateNumber": "99H-03602",
+      "wasteName": "Vật liệu lọc (Than hoạt tính)",
+      "extractedSummary": "Trước sửa: 2000 (bị cộng nhầm vào nước thải) | Kỳ vọng: R2000",
+      "text": "Góp ý quản lý: Ngày 25/11 lúc 16h36 có chất thải là \"Vật liệu lọc (Than hoạt tính)\" thì cũng là R mà, không phải nước thải",
+      "errorMessage": "Ngày 25/11/2026 lúc 16:36 (dòng 1338), mặt hàng \"Vật liệu lọc (Than hoạt tính)\" khối lượng 2.000 kg bị thiếu tiền tố R nên bị cộng nhầm vào tổng nước thải.",
+      "expectedBehavior": "classifyWeight(2000, \"Vật liệu lọc (Than hoạt tính)\", \"99H-03602\") phải trả về R2000 (isSolidWaste = true).",
+      "status": "fixed",
+      "regressionCheckId": "FC-05",
+      "replaySpec": {
+        "handler": "uf_solid_classification",
+        "items": [
+          { "id": "ROW_1338", "wasteName": "Vật liệu lọc (Than hoạt tính)", "weight": 2000, "plateNumber": "99H-03602", "expectedPrefix": "R" }
+        ]
+      }
+    },
+    {
+      "caseKey": "uf_03_minh_duc_caption_ctnh_weight",
+      "category": "user_feedback_caption_ctnh_weight",
+      "sourceModule": "user_feedback:07-12-2026",
+      "reportedBy": "Quản lý / Người dùng",
+      "feedbackDate": "2026-12-07",
+      "msgId": "3A5773861C6D1B31AF5B",
+      "date": "02/12/2026",
+      "time": "14:59",
+      "sender": "A Hoan QL lấy hàng SS / Công ty In Minh Đức",
+      "source": "Công ty In Minh Đức",
+      "plateNumber": "99H-16262",
+      "wasteName": "Mực in thải (080201); Giẻ lau dính dầu (180202); Bao bì cứng thải dính TPNH nhựa (180103); Bao bì cứng KL (180102)",
+      "extractedSummary": "Trước sửa: Thiếu tên Công ty & Ghi chú từ tin nhắn dưới ảnh; thiếu Mã CTNH Cột F; Giẻ lau dính dầu ghi R25965 (> 15 tấn vô lý)",
+      "text": "2/12 phiếu in minh đức có 3/ tanh nước mực in thải",
+      "errorMessage": "Phiếu 02/12/2026 In Minh Đức (dòng 1365-1368) có 3 lỗi: (1) Không ghép & lấy tên công ty + ghi chú từ dòng tin nhắn ngay dưới ảnh; (2) Không tách Mã CTNH trong ngoặc sau tên chất thải sang Cột F; (3) Ghi nhầm R25965 (> 15 tấn tải trọng xe) thay vì R2565 do số giữa bị gạch bỏ mà không bị chặn cảnh báo.",
+      "expectedBehavior": "Ghép tin nhắn dưới ảnh lấy nguồn \"Công ty In Minh Đức\" & ghi Cột Ghi chú; tách mã CTNH (08 02 01, 18 02 02, 18 01 03, 18 01 02) vào Cột F; đánh dấu nghi ngờ khi khối lượng vượt 15.000 kg (R25965 -> suspect, R2565 -> hợp lệ).",
+      "status": "fixed",
+      "regressionCheckId": "FC-06",
+      "replaySpec": {
+        "handler": "uf_minh_duc_caption_ctnh_weight",
+        "caption": "2/12 phiếu in minh đức có 3/ tanh nước mực in thải",
+        "expectedSource": "Công ty In Minh Đức",
+        "items": [
+          { "raw": "Mực in thải (080201)", "expectedName": "Mực in thải", "expectedCode": "08 02 01" },
+          { "raw": "Giẻ lau dính dầu (180202)", "expectedName": "Giẻ lau dính dầu", "expectedCode": "18 02 02" },
+          { "raw": "Bao bì cứng thải dính TPNH nhựa (180103)", "expectedName": "Bao bì cứng thải dính TPNH nhựa", "expectedCode": "18 01 03" },
+          { "raw": "Bao bì cứng KL (180102)", "expectedName": "Bao bì cứng KL", "expectedCode": "18 01 02" }
+        ],
+        "overWeight": "R25965",
+        "validWeight": "R2565",
+        "plateNumber": "99H-16262"
+      }
+    },
+    {
+      "caseKey": "uf_04_tanker_09755_variants",
+      "category": "user_feedback_plate_alias",
+      "sourceModule": "user_feedback:07-12-2026",
+      "reportedBy": "Quản lý / Người dùng",
+      "feedbackDate": "2026-12-07",
+      "msgId": "3AB21D7D2B78740C3F9C",
+      "date": "27/11/2026",
+      "time": "16:40",
+      "sender": "CÔNG TY TNHH HONGXIANG PRECISION MOULD",
+      "source": "CÔNG TY TNHH HONGXIANG PRECISION MOULD",
+      "plateNumber": "99L-09755 -> 99C-09755",
+      "wasteName": "FECL3 / Nước thải / Bùn (xe hút 99C-09755)",
+      "extractedSummary": "Trước sửa: 9755, 09755, 99L-09755 bị hiểu là các xe khác nhau",
+      "text": "Góp ý quản lý: Xe hút 99C-09755 là duy nhất, nếu ghi là 9755 hay 09755 hay 99*-09755 thì hiểu rằng cũng chính là xe đó",
+      "errorMessage": "Biển số xe hút 99C-09755 khi ghi tắt (9755, 09755) hoặc OCR đọc nhầm chữ cái (99L-09755, 99H-09755) bị tách thành xe khác, dễ sai nhận diện xe bồn và đếm thiếu chuyến.",
+      "expectedBehavior": "Mọi biến thể 9755, 09755, 99*-09755, 99*-9755 phải quy về duy nhất 99C-09755, isCompanyTanker()=true, không gắn R, tra cứu và báo cáo đội xe gom đủ chuyến (không gom nhầm xe tỉnh khác như 29C-19755).",
+      "status": "fixed",
+      "regressionCheckId": "FC-07",
+      "replaySpec": {
+        "handler": "uf_tanker_09755",
+        "variants": ["9755", "09755", "99L-09755", "99H-09755", "99E-9755", "99C 09755", "99C.09755", "99C-09755"],
+        "expectedCanonical": "99C-09755",
+        "nonMatchingPlates": ["29C-19755"]
+      }
+    },
+    {
+      "caseKey": "uf_05_plate_12149_and_fleet_aliases",
+      "category": "user_feedback_plate_alias",
+      "sourceModule": "user_feedback:07-12-2026",
+      "reportedBy": "Quản lý / Người dùng",
+      "feedbackDate": "2026-12-07",
+      "msgId": "AC38ABE9D1AE22285E2FD60377CD086D",
+      "date": "23/11/2026",
+      "time": "16:40",
+      "sender": "Công ty TNHH Jangwon",
+      "source": "Công ty TNHH Jangwon",
+      "plateNumber": "12149 -> 99C-12149",
+      "wasteName": "Đồng nhất biển số viết tắt xe 99C-12149 (12149) và các xe quen thuộc (04155, 12436, 00343, 01887...)",
+      "extractedSummary": "Trước sửa: 12149 vs 99C-12149 và 04155 vs 99C-04155, 12436 vs 99C-12436 bị tách làm 2 xe riêng",
+      "text": "Góp ý quản lý: Tương tự xe 99C-12149 cũng có thể ghi tắt là 12149 thì phải hiểu đó là 1 xe, và lưu ý các trường hợp tương tự khác",
+      "errorMessage": "Biển số 99C-12149 khi viết tắt là 12149 (cũng như các xe cố định 04155, 12436, 00343, 01887...) không được quy chuẩn về biển số đầy đủ nên bị tách thành 2 xe khác nhau khi lưu, đối soát xác nhận và tra cứu.",
+      "expectedBehavior": "Các biển viết tắt của đội xe cố định (12149->99C-12149, 04155->99C-04155, 12436->99C-12436, ...) được chuẩn hóa đồng nhất về biển chuẩn và gom đủ chuyến khi tra cứu / xác nhận.",
+      "status": "fixed",
+      "regressionCheckId": "FC-08",
+      "replaySpec": {
+        "handler": "uf_plate_aliases",
+        "pairs": [
+          ["12149", "99C-12149"],
+          ["99C-12149", "99C-12149"],
+          ["99L-12149", "99C-12149"],
+          ["12436", "99C-12436"],
+          ["04155", "99C-04155"],
+          ["4155", "99C-04155"],
+          ["00343", "99H-00343"],
+          ["01887", "99H-01887"],
+          ["16262", "99H-16262"],
+          ["18851", "99C-18851"],
+          ["15714", "29C-15714"]
+        ]
+      }
+    }
+  ]
+}
