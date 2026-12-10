@@ -411,10 +411,10 @@ export async function handleCallbackQuery(query, customDb = null, customBot = nu
     }
   }
 
-  if (data === 'report_24h') {
+  if (data === 'report_24h' || (data && data.startsWith('refresh_'))) {
     try {
       await targetBot.sendMessage(chatId, '⏳ <i>Đang tổng hợp số liệu 24h qua...</i>', { parse_mode: 'HTML' });
-      const answer = await executeQuery('24h qua', targetExcel);
+      const answer = await executeQuery('24h qua', targetExcel, new Date());
       await targetBot.sendMessage(chatId, answer, {
         parse_mode: 'HTML',
         reply_markup: DEFAULT_KEYBOARD,
@@ -473,9 +473,9 @@ export async function handleCallbackQuery(query, customDb = null, customBot = nu
     return;
   }
 
-  if (data === 'report_afternoon' || data === 'report_morning' || (data && data.startsWith('refresh_'))) {
+  if (data === 'report_afternoon' || data === 'report_morning') {
     try {
-      const isMorning = data === 'report_morning' || data.includes('morning');
+      const isMorning = data === 'report_morning';
       const now = new Date();
       // Giả lập thời gian ca
       const checkDate = isMorning ? new Date(now.getFullYear(), now.getMonth(), now.getDate(), 8, 0, 0) : now;

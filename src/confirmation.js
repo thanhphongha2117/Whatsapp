@@ -171,62 +171,55 @@ async function executeConfirmPending(bot, chatId, db, excelPath, pending, { targ
     return false;
   }
 
-  // 3. Đọc file Excel từ đĩa tìm msgId
+  // 3. Đọc file Excel từ đĩa tìm đúng dòng khớp (kể cả khi 1 phiếu nhiều dòng chung msgId)
+  const exactRow = await findRecordInExcel(excelPath, {
+    msgId: pending.msg_id,
+    plateNumber: pending.plate_number,
+    tripDate: pending.trip_date,
+    weight: parsedWeight,
+  });
+
+  if (exactRow) {
+    // Dữ liệu đã khớp hoàn toàn trên đĩa (idempotent hoặc crash sau khi ghi file)
+    // Không append lại; chỉ hoàn tất trạng thái SQLite
+    if (db) {
+      resolvePendingConfirmation(db, pending.id, { status: resolveStatus, resolvedWeight: String(parsedWeight) });
+      if (pending.msg_id) {
+        markProcessed(db, pending.msg_id, {
+          date: pending.trip_date,
+          time: pending.trip_time,
+          wasteName: pending.waste_name,
+          source: pending.source,
+          plateNumber: pending.plate_number,
+          weight: parsedWeight,
+          status: 'done',
+        });
+      }
+    }
+
+    if (bot && chatId) {
+      await bot.sendMessage(chatId, `✅ Dữ liệu chuyến xe <b>${pending.plate_number}</b> (${formatNumber(parsedWeight)} kg) đã tồn tại đầy đủ và chính xác trên file Excel. Đã hoàn tất trạng thái hệ thống.`, { parse_mode: 'HTML' });
+    }
+    return true;
+  }
+
   const existingRow = await findRecordInExcel(excelPath, {
     msgId: pending.msg_id,
     plateNumber: pending.plate_number,
     tripDate: pending.trip_date,
   });
 
-  const normPendingDate = normalizeDateToISO(pending.trip_date);
-  const cleanPendingPlate = normalizePlate(String(pending.plate_number || '')).replace(/[^0-9]/g, '');
-
-  if (existingRow) {
-    // msgId hoặc chuyến đã có trên đĩa!
-    // Trường quyết định để xét "dữ liệu khớp" tối thiểu gồm msgId, ngày đã chuẩn hóa, biển số và khối lượng đã xác nhận
-    const normRowDate = normalizeDateToISO(existingRow.date);
-    const cleanRowPlate = normalizePlate(String(existingRow.plateNumber || '')).replace(/[^0-9]/g, '');
+  const isMultiTripSheetHold = /tổng khối lượng toàn phiếu/i.test(pending.reason || '');
+  if (existingRow && !isMultiTripSheetHold) {
     const rowWeightNum = typeof existingRow.weight === 'number' ? existingRow.weight : parseInt(String(existingRow.weight).replace(/\D/g, ''), 10);
-
-    const isMatch = (
-      (!pending.msg_id || existingRow.msgId === pending.msg_id || extractCleanMsgId(existingRow.msgId) === extractCleanMsgId(pending.msg_id)) &&
-      (!cleanPendingPlate || cleanRowPlate === cleanPendingPlate) &&
-      (!normPendingDate || normRowDate === normPendingDate) &&
-      rowWeightNum === parsedWeight
-    );
-
-    if (isMatch) {
-      // Dữ liệu đã khớp hoàn toàn trên đĩa (idempotent hoặc crash sau khi ghi file)
-      // Không append lại; chỉ hoàn tất trạng thái SQLite
-      if (db) {
-        resolvePendingConfirmation(db, pending.id, { status: resolveStatus, resolvedWeight: String(parsedWeight) });
-        if (pending.msg_id) {
-          markProcessed(db, pending.msg_id, {
-            date: pending.trip_date,
-            time: pending.trip_time,
-            wasteName: pending.waste_name,
-            source: pending.source,
-            plateNumber: pending.plate_number,
-            weight: parsedWeight,
-            status: 'done',
-          });
-        }
-      }
-
-      if (bot && chatId) {
-        await bot.sendMessage(chatId, `✅ Dữ liệu chuyến xe <b>${pending.plate_number}</b> (${formatNumber(parsedWeight)} kg) đã tồn tại đầy đủ và chính xác trên file Excel. Đã hoàn tất trạng thái hệ thống.`, { parse_mode: 'HTML' });
-      }
-      return true;
-    } else {
-      // Dữ liệu không khớp: dừng, báo lỗi và không ghi đè
-      if (bot && chatId) {
-        await bot.sendMessage(chatId, `⚠️ <b>KHÔNG THỂ GHI ĐÈ:</b> Chuyến xe <b>${pending.plate_number}</b> đã tồn tại trên Excel với khối lượng khác (${formatNumber(rowWeightNum)} kg). Dừng ghi đè dữ liệu.`, { parse_mode: 'HTML' });
-      }
-      return false;
+    // Dữ liệu không khớp trên cùng chuyến: dừng, báo lỗi và không ghi đè
+    if (bot && chatId) {
+      await bot.sendMessage(chatId, `⚠️ <b>KHÔNG THỂ GHI ĐÈ:</b> Chuyến xe <b>${pending.plate_number}</b> đã tồn tại trên Excel với khối lượng khác (${formatNumber(rowWeightNum)} kg). Dừng ghi đè dữ liệu.`, { parse_mode: 'HTML' });
     }
+    return false;
   }
 
-  // 4. msgId chưa có trên đĩa -> ghi bằng appendRecords
+  // 4. Dòng này chưa có trên đĩa -> ghi bằng appendRecords
   const workbook = await initExcel(excelPath);
   const newRecord = {
     msgId: pending.msg_id || '',
@@ -249,6 +242,7 @@ async function executeConfirmPending(bot, chatId, db, excelPath, pending, { targ
     msgId: pending.msg_id,
     plateNumber: pending.plate_number,
     tripDate: pending.trip_date,
+    weight: parsedWeight,
   });
 
   if (!verifyRow) {

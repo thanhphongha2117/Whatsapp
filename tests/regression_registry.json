@@ -60,6 +60,13 @@
       "covers": ["TELEGRAM-RETRY", "HEARTBEAT-WATCHDOG", "WHATSAPP-FALLBACK"]
     },
     {
+      "id": "CAYI-24H",
+      "name": "Xử lý phiếu nhiều xe/nhiều chuyến (Cayi 3 dòng) & Cập nhật nhanh 24h rolling",
+      "file": "tests/cayi_multiitem_and_24h.test.js",
+      "blocking": true,
+      "covers": ["MULTI-ROW-TRUCK-CHECK", "MULTI-ROW-MSGID-EXCEL", "TELEGRAM-24H-REFRESH"]
+    },
+    {
       "id": "NHOM-1A",
       "name": "Nhóm 1A: Chống xóa trắng Excel khi EBUSY/EPERM (BUG-01 & BUG-02)",
       "file": "tests/test_nhom_1a.js",

@@ -204,16 +204,31 @@ export async function appendRecords(workbook, records) {
   let colMsgId = findColIndex(headers, ['msg id', 'id'], 0);
   if (!colMsgId) colMsgId = 12;
 
-  // Thu thập toàn bộ msgId đã tồn tại trên đĩa (trước khi ghi thêm dòng mới) để chống nhân đôi
-  const existingMsgIds = new Set();
+  // Thu thập các dòng đã tồn tại theo msgId để chống nhân đôi đúng từng chuyến (hỗ trợ biên bản nhiều dòng chung 1 msgId)
+  const existingRowsByMsgId = new Map();
+  const extractRowKeyMeta = (row) => {
+    const rawMsg = colMsgId ? getSafeCellValue(row, colMsgId) : '';
+    const strVal = String(rawMsg?.text || rawMsg || '').trim();
+    if (!strVal) return null;
+    const parts = strVal.split('_');
+    const cleanId = parts.length >= 3 ? parts[2] : strVal;
+    const plateVal = colBienSo ? String(getSafeCellValue(row, colBienSo) || '').trim() : '';
+    const plateDigits = plateVal ? normalizePlate(plateVal).replace(/[^0-9]/g, '') : '';
+    const dateISO = colNgay ? normalizeDateToISO(getSafeCellValue(row, colNgay)) : '';
+    const wasteName = colTen ? String(getSafeCellValue(row, colTen) || '').trim().toLowerCase() : '';
+    const rawWt = colKhoiLuong ? getSafeCellValue(row, colKhoiLuong) : '';
+    const weightVal = String(rawWt?.text !== undefined ? rawWt.text : (rawWt ?? '')).trim();
+    return { strVal, cleanId, plateDigits, dateISO, wasteName, weightVal };
+  };
+
   ws.eachRow((r, rowNum) => {
     if (rowNum > 1) {
-      const val = getSafeCellValue(r, colMsgId);
-      const strVal = String(val?.text || val || '').trim();
-      if (strVal) {
-        existingMsgIds.add(strVal);
-        const parts = strVal.split('_');
-        if (parts.length >= 3) existingMsgIds.add(parts[2]);
+      const meta = extractRowKeyMeta(r);
+      if (meta) {
+        for (const k of new Set([meta.strVal, meta.cleanId])) {
+          if (!existingRowsByMsgId.has(k)) existingRowsByMsgId.set(k, []);
+          existingRowsByMsgId.get(k).push(meta);
+        }
       }
     }
   });
@@ -242,12 +257,30 @@ export async function appendRecords(workbook, records) {
   });
 
   for (const rec of records) {
-    // Chống nhân đôi dòng đã tồn tại trên đĩa theo msgId
+    // Chống nhân đôi dòng đã tồn tại trên đĩa theo msgId + chi tiết chuyến (cho phép nhiều dòng khác xe/khối lượng trên cùng 1 ảnh)
+    let rawId = '';
+    let cleanId = '';
+    const recPlateDigits = rec.plateNumber ? normalizePlate(rec.plateNumber).replace(/[^0-9]/g, '') : '';
+    const recDateISO = rec.date ? normalizeDateToISO(rec.date) : '';
+    const recWaste = String(rec.wasteName || '').trim().toLowerCase();
+    const recWeight = String(rec.weight ?? '').trim();
+
     if (rec.msgId) {
-      const rawId = String(rec.msgId).trim();
+      rawId = String(rec.msgId).trim();
       const parts = rawId.split('_');
-      const cleanId = parts.length >= 3 ? parts[2] : rawId;
-      if (existingMsgIds.has(rawId) || existingMsgIds.has(cleanId)) {
+      cleanId = parts.length >= 3 ? parts[2] : rawId;
+      const existingList = existingRowsByMsgId.get(rawId) || existingRowsByMsgId.get(cleanId) || [];
+      const isDuplicate = existingList.some((ex) => {
+        if (!recPlateDigits && !recDateISO) {
+          return ex.weightVal === recWeight || !ex.plateDigits;
+        }
+        const samePlate = !recPlateDigits || !ex.plateDigits || ex.plateDigits === recPlateDigits;
+        const sameDate = !recDateISO || !ex.dateISO || ex.dateISO === recDateISO;
+        const sameWaste = !recWaste || !ex.wasteName || ex.wasteName === recWaste;
+        const sameWeight = ex.weightVal === recWeight;
+        return samePlate && sameDate && sameWaste && sameWeight;
+      });
+      if (isDuplicate) {
         continue;
       }
     }
@@ -293,6 +326,21 @@ export async function appendRecords(workbook, records) {
 
     row.commit();
     addedCount++;
+
+    if (cleanId) {
+      const addedMeta = {
+        strVal: rawId,
+        cleanId,
+        plateDigits: recPlateDigits,
+        dateISO: recDateISO,
+        wasteName: recWaste,
+        weightVal: recWeight,
+      };
+      for (const k of new Set([rawId, cleanId])) {
+        if (!existingRowsByMsgId.has(k)) existingRowsByMsgId.set(k, []);
+        existingRowsByMsgId.get(k).push(addedMeta);
+      }
+    }
   }
 
   return addedCount;
@@ -488,7 +536,7 @@ export function normalizeDateToISO(dateVal) {
  * @param {object} criteria
  * @returns {Promise<object|null>}
  */
-export async function findRecordInExcel(filePath, { msgId, plateNumber, tripDate } = {}) {
+export async function findRecordInExcel(filePath, { msgId, plateNumber, tripDate, weight } = {}) {
   if (!fs.existsSync(filePath)) return null;
 
   const workbook = new ExcelJS.Workbook();
@@ -511,6 +559,8 @@ export async function findRecordInExcel(filePath, { msgId, plateNumber, tripDate
   const cleanTargetId = msgId ? (String(msgId).split('_').length >= 3 ? String(msgId).split('_')[2] : String(msgId)) : '';
   const targetPlate = plateNumber ? normalizePlate(plateNumber).replace(/[^0-9]/g, '') : '';
   const normTargetDate = tripDate ? normalizeDateToISO(tripDate) : '';
+  const hasTargetWeight = weight !== undefined && weight !== null && String(weight).trim() !== '';
+  const targetWeightNum = hasTargetWeight ? parseInt(String(weight).replace(/\D/g, ''), 10) : NaN;
 
   let found = null;
   ws.eachRow((row, rowNumber) => {
@@ -518,31 +568,36 @@ export async function findRecordInExcel(filePath, { msgId, plateNumber, tripDate
 
     const rowMsgId = colMsgId ? String(getSafeCellValue(row, colMsgId) || '').trim() : '';
     const cleanRowId = rowMsgId.split('_').length >= 3 ? rowMsgId.split('_')[2] : rowMsgId;
+    const rowPlateRaw = String(getSafeCellValue(row, colBienSo) || '').trim();
+    const rowPlateDigits = rowPlateRaw ? normalizePlate(rowPlateRaw).replace(/[^0-9]/g, '') : '';
+    const rowDateISO = normalizeDateToISO(getSafeCellValue(row, colNgay));
+    const rawWeight = getSafeCellValue(row, colKhoiLuong);
+    const weightStr = String(rawWeight?.text || rawWeight || '').trim();
+    const numWeight = parseInt(weightStr.replace(/\D/g, ''), 10);
 
     let matched = false;
     if (cleanTargetId && (rowMsgId === msgId || cleanRowId === cleanTargetId)) {
-      matched = true;
+      const plateOk = !targetPlate || !rowPlateDigits || rowPlateDigits === targetPlate || rowPlateDigits.includes(targetPlate) || targetPlate.includes(rowPlateDigits);
+      const dateOk = !normTargetDate || !rowDateISO || rowDateISO === normTargetDate;
+      const weightOk = !hasTargetWeight || isNaN(targetWeightNum) || numWeight === targetWeightNum;
+      if (plateOk && dateOk && weightOk) {
+        matched = true;
+      }
     } else if (!cleanTargetId && targetPlate) {
-      const rowPlate = normalizePlate(String(getSafeCellValue(row, colBienSo) || '')).replace(/[^0-9]/g, '');
-      const normRowDate = normalizeDateToISO(getSafeCellValue(row, colNgay));
-      if (rowPlate && rowPlate.includes(targetPlate) && (!normTargetDate || normRowDate === normTargetDate)) {
+      const dateOk = !normTargetDate || rowDateISO === normTargetDate;
+      const weightOk = !hasTargetWeight || isNaN(targetWeightNum) || numWeight === targetWeightNum;
+      if (rowPlateDigits && rowPlateDigits.includes(targetPlate) && dateOk && weightOk) {
         matched = true;
       }
     }
 
     if (matched) {
-      const rawWeight = getSafeCellValue(row, colKhoiLuong);
-      const weightStr = String(rawWeight?.text || rawWeight || '').trim();
-      const numWeight = parseInt(weightStr.replace(/\D/g, ''), 10);
-      const rowPlate = String(getSafeCellValue(row, colBienSo) || '').trim();
-      const rowDate = normalizeDateToISO(getSafeCellValue(row, colNgay));
-
       found = {
         rowNumber,
         msgId: rowMsgId,
-        date: rowDate,
+        date: rowDateISO,
         weight: isNaN(numWeight) ? weightStr : numWeight,
-        plateNumber: rowPlate,
+        plateNumber: rowPlateRaw,
       };
     }
   });

@@ -746,24 +746,8 @@ export async function processMessage(message) {
     records.push(record);
   }
 
-  // Kiểm soát tổng tải trọng toàn phiếu trên 1 chuyến xe (vượt > 15.000 kg -> nghi ngờ đọc sai)
-  if (records.length > 1) {
-    const totalTripWeight = records.reduce((sum, r) => sum + normalizeWeight(r.weight), 0);
-    if (totalTripWeight > MAX_TRUCK_WEIGHT_KG) {
-      let heaviest = records[0];
-      for (const r of records) {
-        if (normalizeWeight(r.weight) > normalizeWeight(heaviest.weight)) {
-          heaviest = r;
-        }
-      }
-      if (heaviest && !heaviest.needsConfirmation) {
-        heaviest.suspect = true;
-        heaviest.needsConfirmation = true;
-        heaviest.suspectReason = `Tổng khối lượng toàn phiếu (${totalTripWeight.toLocaleString('vi-VN')} kg) vượt quá tải trọng tối đa ${MAX_TRUCK_WEIGHT_KG.toLocaleString('vi-VN')} kg/chuyến`;
-        heaviest.confirmationReason = heaviest.suspectReason;
-      }
-    }
-  }
+  // Kiểm soát tổng tải trọng theo từng xe trên phiếu nhiều dòng
+  applyMultiRowTruckWeightCheck(records);
 
   // hasSuspect của message chỉ true khi sau verify vẫn còn record.suspect
   const hasSuspect = records.some((r) => r.suspect);
@@ -776,6 +760,44 @@ export async function processMessage(message) {
   };
 }
 
+/**
+ * Kiểm soát tổng tải trọng theo từng xe trên phiếu nhiều dòng.
+ * Không cộng gộp các xe khác biển số, và không cộng gộp nhiều chuyến lặp cùng loại chất thải trên 1 biển số.
+ * @param {Array<object>} records
+ */
+export function applyMultiRowTruckWeightCheck(records) {
+  if (!Array.isArray(records) || records.length <= 1) return records;
+
+  const byPlate = new Map();
+  for (const r of records) {
+    const plateKey = normalizePlate(r.plateNumber || '').replace(/[^A-Z0-9]/gi, '') || '__NO_PLATE__';
+    if (!byPlate.has(plateKey)) byPlate.set(plateKey, []);
+    byPlate.get(plateKey).push(r);
+  }
+
+  for (const [plateKey, group] of byPlate.entries()) {
+    if (group.length <= 1) continue;
+    const distinctWastes = new Set(group.map((r) => String(r.wasteName || '').trim().toLowerCase()));
+    if (plateKey !== '__NO_PLATE__' && distinctWastes.size <= 1) continue;
+
+    const totalTripWeight = group.reduce((sum, r) => sum + normalizeWeight(r.weight), 0);
+    if (totalTripWeight > MAX_TRUCK_WEIGHT_KG) {
+      let heaviest = group[0];
+      for (const r of group) {
+        if (normalizeWeight(r.weight) > normalizeWeight(heaviest.weight)) {
+          heaviest = r;
+        }
+      }
+      if (heaviest && !heaviest.needsConfirmation) {
+        heaviest.suspect = true;
+        heaviest.needsConfirmation = true;
+        heaviest.suspectReason = `Tổng khối lượng toàn phiếu (${totalTripWeight.toLocaleString('vi-VN')} kg) vượt quá tải trọng tối đa ${MAX_TRUCK_WEIGHT_KG.toLocaleString('vi-VN')} kg/chuyến`;
+        heaviest.confirmationReason = heaviest.suspectReason;
+      }
+    }
+  }
+  return records;
+}
 export function initGemini() {
   return { processMessage };
 }
@@ -787,6 +809,7 @@ export default {
   extractDataFromText,
   verifySuspectRecord,
   processMessage,
+  applyMultiRowTruckWeightCheck,
   extractSourceFromContextText,
   parseGeminiResponse,
   QuotaExhaustedError,
