@@ -617,7 +617,7 @@ export async function findRecordInExcel(filePath, { msgId, plateNumber, tripDate
  * @param {string} [params.reason]
  * @returns {Promise<object|null>}
  */
-export async function updateRecordInExcel(filePath, { msgId, plateNumber, tripDate, newWeight, newNote, reason = '' }) {
+export async function updateRecordInExcel(filePath, { msgId, plateNumber, tripDate, oldWeight: targetOldWeight, newWeight, newNote, reason = '' }) {
   if (!fs.existsSync(filePath)) return null;
 
   const workbook = new ExcelJS.Workbook();
@@ -643,11 +643,18 @@ export async function updateRecordInExcel(filePath, { msgId, plateNumber, tripDa
   const colMsgId = findColIndex(headers, ['msg id', 'id'], 12);
 
   const cleanTargetId = msgId ? (String(msgId).split('_').length >= 3 ? String(msgId).split('_')[2] : String(msgId)) : '';
+  const targetOldWeightNum = targetOldWeight ? parseInt(String(targetOldWeight).replace(/\D/g, ''), 10) : NaN;
 
   let updatedInfo = null;
 
-  ws.eachRow((row, rowNumber) => {
-    if (rowNumber <= 1) return;
+  // Khi tìm theo biển số (không có msgId), quét ngược từ dưới lên để ưu tiên sửa chuyến mới nhất
+  const startRow = cleanTargetId ? 2 : ws.rowCount;
+  const endRow = cleanTargetId ? ws.rowCount : 2;
+  const step = cleanTargetId ? 1 : -1;
+
+  for (let rowNumber = startRow; cleanTargetId ? rowNumber <= endRow : rowNumber >= endRow; rowNumber += step) {
+    const row = ws.getRow(rowNumber);
+    if (!row || !row.hasValues) continue;
 
     let matched = false;
     const rowMsgId = colMsgId ? String(getSafeCellValue(row, colMsgId) || '').trim() : '';
@@ -660,7 +667,10 @@ export async function updateRecordInExcel(filePath, { msgId, plateNumber, tripDa
       const targetPlate = normalizePlate(String(plateNumber)).replace(/[^0-9]/g, '');
       const rowDateISO = normalizeDateToISO(getSafeCellValue(row, colNgay));
       const tripDateISO = tripDate ? normalizeDateToISO(tripDate) : '';
-      if (rowPlate && (rowPlate === targetPlate || rowPlate.includes(targetPlate)) && (!tripDateISO || rowDateISO === tripDateISO)) {
+      const rawRowWeight = getSafeCellValue(row, colKhoiLuong);
+      const rowWeightNum = parseInt(String(rawRowWeight?.text ?? rawRowWeight ?? '').replace(/\D/g, ''), 10);
+      const oldWeightOk = isNaN(targetOldWeightNum) || rowWeightNum === targetOldWeightNum;
+      if (rowPlate && (rowPlate === targetPlate || rowPlate.includes(targetPlate)) && (!tripDateISO || rowDateISO === tripDateISO) && oldWeightOk) {
         matched = true;
       }
     }
@@ -674,6 +684,7 @@ export async function updateRecordInExcel(filePath, { msgId, plateNumber, tripDa
 
       updatedInfo = {
         rowNumber,
+        msgId: rowMsgId,
         date: parseDateSafe(getSafeCellValue(row, colNgay)),
         time: getSafeCellValue(row, colGio),
         wasteName: getSafeCellValue(row, colTen),
@@ -695,8 +706,9 @@ export async function updateRecordInExcel(filePath, { msgId, plateNumber, tripDa
       }
 
       row.commit();
+      break;
     }
-  });
+  }
 
   if (updatedInfo) {
     await saveExcel(workbook, filePath);

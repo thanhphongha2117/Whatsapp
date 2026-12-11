@@ -2,9 +2,11 @@
 // Module xử lý trích xuất dữ liệu chứng từ chất thải bằng Gemini Vision API
 // Tích hợp: Row-Count Verification (Đủ dòng) & Second-Pass Sanity Verification (Đúng số liệu)
 
+import fs from 'fs';
+import path from 'path';
 import config from './config.js';
 import { classifyWeight, normalizeWeight, validateRecordSanity, extractWasteCodeAndCleanName, MAX_TRUCK_WEIGHT_KG } from './classifier.js';
-import { isValidCalendarDate, normalizeDateToISO } from './database.js';
+import { isValidCalendarDate, normalizeDateToISO, getRelevantOcrCorrections, findOcrConfusionMatch } from './database.js';
 import { normalizePlate } from './formatters.js';
 
 /**
@@ -189,31 +191,102 @@ Quy định:
 - Chỉ trả về JSON hợp lệ, không giải thích gì thêm.`;
 
 /**
- * Trích xuất dữ liệu từ ảnh (Base64) bằng Gemini Vision kèm CHỐT CHẶN ROW-COUNT VERIFICATION
+ * Tạo các phần (parts) ví dụ mẫu từ lịch sử sửa lỗi của người dùng để gửi kèm cho mô hình Vision (Visual Few-shot Learning)
+ * @param {Array<object>} corrections
+ * @returns {{ parts: Array<object>, textNotes: string }}
+ */
+export function buildCorrectionFewShotParts(corrections = []) {
+  if (!Array.isArray(corrections) || corrections.length === 0) {
+    return { parts: [], textNotes: '' };
+  }
+
+  const parts = [];
+  const notes = [];
+  let attachedImages = 0;
+
+  for (let i = 0; i < corrections.length && i < 3; i++) {
+    const c = corrections[i];
+    const wrongStr = String(c.ai_wrong_weight || '').trim();
+    const rightStr = String(c.corrected_weight || '').trim();
+    if (!wrongStr || !rightStr) continue;
+
+    const who = c.sender ? `lái xe "${c.sender}"` : (c.source ? `nguồn "${c.source}"` : 'phiếu trước');
+    const lineNote = `- Ví dụ #${i + 1} (${who}): AI từng đọc nhầm "${wrongStr}", thực tế người dùng đã sửa thành "${rightStr}"${c.note ? ` (${c.note})` : ''}.`;
+    notes.push(lineNote);
+
+    if (attachedImages < 2 && c.image_path && fs.existsSync(c.image_path)) {
+      try {
+        const stat = fs.statSync(c.image_path);
+        if (stat.size > 100 && stat.size < 2 * 1024 * 1024) {
+          const b64 = fs.readFileSync(c.image_path).toString('base64');
+          const ext = path.extname(c.image_path).toLowerCase();
+          const mimeType = ext === '.png' ? 'image/png' : (ext === '.webp' ? 'image/webp' : 'image/jpeg');
+          parts.push({
+            text: `ẢNH MẪU KINH NGHIỆM #${attachedImages + 1} (${who}): Trong ảnh mẫu này AI từng đọc nhầm ${wrongStr}, nhưng ĐÁP ÁN ĐÚNG LÀ ${rightStr}. Hãy quan sát kỹ nét chữ viết tay (đặc biệt nét số 0 hẹp dễ nhầm thành 1/6) để tránh đọc nhầm tương tự:`,
+          });
+          parts.push({
+            inlineData: { mimeType, data: b64 },
+          });
+          attachedImages++;
+        }
+      } catch {
+        // Bỏ qua nếu không đọc được file ảnh mẫu
+      }
+    }
+  }
+
+  const textNotes = notes.length > 0
+    ? `\nKINH NGHIỆM ĐÃ TỪNG SỬA TỪ NGƯỜI DÙNG (BẮT BUỘC LƯU Ý ĐỂ TRÁNH NHẦM LẠI):\n${notes.join('\n')}`
+    : '';
+
+  return { parts, textNotes };
+}
+
+/**
+ * Trích xuất dữ liệu từ ảnh (Base64) bằng Gemini Vision kèm CHỐT CHẶN ROW-COUNT VERIFICATION & Few-shot Learning
  * @param {string} imageBase64
  * @param {string} [contextText='']
+ * @param {object} [options={}]
  * @returns {Promise<{ entries: Array, visualRowCount: number, isWasteDocument: boolean }>}
  */
-export async function extractDataFromImage(imageBase64, contextText = '') {
+export async function extractDataFromImage(imageBase64, contextText = '', options = {}) {
   if (!imageBase64) return { entries: [], visualRowCount: 0, isWasteDocument: false };
 
+  const fewShot = buildCorrectionFewShotParts(options.corrections || []);
   let promptText = IMAGE_PROMPT;
+  if (fewShot.textNotes) {
+    promptText += `\n${fewShot.textNotes}`;
+  }
   if (contextText && contextText.trim()) {
     promptText += `\nTin nhắn đi kèm ảnh: "${contextText.trim()}"`;
   }
 
+  const targetImageParts = fewShot.parts.length > 0
+    ? [
+        { text: promptText },
+        ...fewShot.parts,
+        { text: 'ẢNH CHỨNG TỪ MỚI CẦN TRÍCH XUẤT NGAY BÊN DƯỚI (chỉ trả về dữ liệu của ảnh mới này):' },
+        {
+          inlineData: {
+            mimeType: 'image/jpeg',
+            data: imageBase64,
+          },
+        },
+      ]
+    : [
+        { text: promptText },
+        {
+          inlineData: {
+            mimeType: 'image/jpeg',
+            data: imageBase64,
+          },
+        },
+      ];
+
   const payload = {
     contents: [
       {
-        parts: [
-          { text: promptText },
-          {
-            inlineData: {
-              mimeType: 'image/jpeg',
-              data: imageBase64,
-            },
-          },
-        ],
+        parts: targetImageParts,
       },
     ],
     generationConfig: {
@@ -622,12 +695,14 @@ export function extractSourceFromContextText(rawText) {
  * @param {object} message - Đối tượng tin nhắn từ scraper
  * @returns {Promise<{ records: Array, visualRowCount: number, isWasteDocument: boolean, hasSuspect: boolean }>}
  */
-export async function processMessage(message) {
+export async function processMessage(message, options = {}) {
   let extractResult = { entries: [], visualRowCount: 0, isWasteDocument: false };
+  const db = options.db || null;
+  const corrections = db ? getRelevantOcrCorrections(db, { sender: message.sender || '', limit: 2 }) : [];
 
-  // 1. Đọc ảnh
+  // 1. Đọc ảnh (kèm ảnh mẫu kinh nghiệm nếu có)
   if (message.hasImage && message.imageBase64) {
-    extractResult = await extractDataFromImage(message.imageBase64, message.text || '');
+    extractResult = await extractDataFromImage(message.imageBase64, message.text || '', { corrections });
   }
   // 2. Không có ảnh -> đọc text
   else if (message.text && message.text.trim().length >= (config.MIN_TEXT_LENGTH || 5)) {
@@ -749,6 +824,17 @@ export async function processMessage(message) {
   // Kiểm soát tổng tải trọng theo từng xe trên phiếu nhiều dòng
   applyMultiRowTruckWeightCheck(records);
 
+  // CHỐT CHẶN ĐỐI CHIẾU CHÉO 2 MÔ HÌNH (Dual-OCR) & KIỂM TRA MẪU TỪNG NHẦM
+  if (message.hasImage && message.imageBase64 && records.length > 0 && (options.enableDualOcr || options.dualOcrFn || options.db)) {
+    await crossVerifyRecordsWithSecondOcr(records, message, {
+      db,
+      corrections,
+      enableDualOcr: Boolean(options.enableDualOcr || options.dualOcrFn),
+      dualOcrFn: options.dualOcrFn || null,
+      cfg: options.config || config,
+    });
+  }
+
   // hasSuspect của message chỉ true khi sau verify vẫn còn record.suspect
   const hasSuspect = records.some((r) => r.suspect);
 
@@ -798,6 +884,210 @@ export function applyMultiRowTruckWeightCheck(records) {
   }
   return records;
 }
+
+const SECOND_OCR_ENDPOINTS = {
+  groq: {
+    url: 'https://api.groq.com/openai/v1/chat/completions',
+    defaultModel: 'meta-llama/llama-4-scout-17b-16e-instruct',
+  },
+  openrouter: {
+    url: 'https://openrouter.ai/api/v1/chat/completions',
+    defaultModel: 'openrouter/free',
+  },
+  openai: {
+    url: 'https://api.openai.com/v1/chat/completions',
+    defaultModel: 'gpt-4.1-mini',
+  },
+};
+
+/**
+ * Gọi mô hình Vision thứ 2 (Groq/OpenRouter/OpenAI free/paid hoặc Gemini Pro cross-check) để đọc độc lập khối lượng
+ * @param {object} params
+ * @returns {Promise<{ entries: Array, provider: string, model: string }|null>}
+ */
+export async function callSecondOcrModel({
+  imageBase64,
+  contextText = '',
+  corrections = [],
+  cfg = config,
+} = {}) {
+  if (!imageBase64) return null;
+
+  const provider = String(cfg.SECOND_OCR_PROVIDER || 'gemini_cross').toLowerCase();
+  if (provider === 'none' || provider === 'off') return null;
+
+  const fewShot = buildCorrectionFewShotParts(corrections);
+  const crossPrompt = [
+    'ĐỌC ĐỘC LẬP SỐ KHỐI LƯỢNG & BIỂN SỐ XE TRÊN CHỨNG TỪ CHẤT THẢI.',
+    'Soi thật kỹ các chữ số viết tay (đặc biệt phân biệt số 0 viết hẹp với số 1 hoặc 6, ví dụ 4000 vs 4100).',
+    'Nếu ghi đơn vị m3 / m³ / khối thì quy đổi 1 m³ = 1000 kg.',
+    fewShot.textNotes || '',
+    contextText ? `Tin nhắn đi kèm: "${contextText.trim()}"` : '',
+    'Chỉ trả về JSON: {"entries":[{"waste_name":"...","weight_kg":4000,"plate_number":"99C-12436","unit_note":""}]}',
+  ].filter(Boolean).join('\n');
+
+  // 1. Nhánh API ngoài tương thích OpenAI (Groq / OpenRouter / OpenAI) khi có key
+  const endpointInfo = SECOND_OCR_ENDPOINTS[provider];
+  if (endpointInfo && cfg.SECOND_OCR_API_KEY) {
+    const model = cfg.SECOND_OCR_MODEL || endpointInfo.defaultModel;
+    try {
+      const contentParts = [
+        { type: 'text', text: crossPrompt },
+        {
+          type: 'image_url',
+          image_url: { url: `data:image/jpeg;base64,${imageBase64}` },
+        },
+      ];
+      const res = await fetch(endpointInfo.url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${cfg.SECOND_OCR_API_KEY}`,
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0.1,
+          messages: [{ role: 'user', content: contentParts }],
+        }),
+        signal: AbortSignal.timeout(30000),
+      });
+      if (!res.ok) {
+        const errTxt = await res.text().catch(() => '');
+        console.warn(`⚠️ [Dual-OCR:${provider}] HTTP ${res.status}: ${errTxt.slice(0, 150)}`);
+        return null;
+      }
+      const data = await res.json();
+      const rawText = data.choices?.[0]?.message?.content || '';
+      const parsed = parseGeminiResponse(rawText);
+      const entries = Array.isArray(parsed.entries) ? parsed.entries : [];
+      return entries.length > 0 ? { entries, provider, model } : null;
+    } catch (err) {
+      console.warn(`⚠️ [Dual-OCR:${provider}] Lỗi gọi mô hình 2:`, err.message);
+      return null;
+    }
+  }
+
+  // 2. Nhánh mặc định không mất phí ngoài: Đối chiếu chéo bằng Gemini Pro / Flash độc lập (nếu có GOOGLE_API_KEY)
+  if (cfg.GOOGLE_API_KEY || (cfg.GOOGLE_API_KEYS && cfg.GOOGLE_API_KEYS.length > 0)) {
+    const crossModel = cfg.SECOND_OCR_MODEL || 'gemini-2.5-pro';
+    try {
+      const parts = [
+        { text: crossPrompt },
+        ...fewShot.parts,
+        { inlineData: { mimeType: 'image/jpeg', data: imageBase64 } },
+      ];
+      const rawText = await callGeminiApi({
+        contents: [{ parts }],
+        generationConfig: { temperature: 0.1, responseMimeType: 'application/json' },
+      }, crossModel);
+      const parsed = parseGeminiResponse(rawText);
+      const entries = Array.isArray(parsed.entries) ? parsed.entries : [];
+      return entries.length > 0 ? { entries, provider: 'gemini_cross', model: crossModel } : null;
+    } catch (err) {
+      if (err?.isQuotaExhausted) throw err;
+      console.warn(`⚠️ [Dual-OCR:gemini_cross] Bỏ qua đối chiếu do lỗi:`, err.message);
+      return null;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Đối chiếu chéo kết quả Model 1 với Model 2 và kho kinh nghiệm lỗi đã sửa.
+ * - Khớp số cân -> giữ nguyên tự động ghi Excel.
+ * - Lệch số cân -> gắn cờ needsConfirmation để hỏi lại người dùng trên Telegram.
+ * @param {Array<object>} records
+ * @param {object} message
+ * @param {object} [options]
+ */
+export async function crossVerifyRecordsWithSecondOcr(records, message, {
+  db = null,
+  corrections = [],
+  enableDualOcr = false,
+  dualOcrFn = null,
+  cfg = config,
+} = {}) {
+  if (!Array.isArray(records) || records.length === 0) return records;
+
+  let secondRes = null;
+  if (enableDualOcr || dualOcrFn) {
+    secondRes = dualOcrFn
+      ? await dualOcrFn(message, records, corrections)
+      : await callSecondOcrModel({
+          imageBase64: message.imageBase64,
+          contextText: message.text || '',
+          corrections,
+          cfg,
+        });
+  }
+
+  const m2Entries = Array.isArray(secondRes?.entries) ? secondRes.entries : [];
+  const modelLabel = secondRes?.model || secondRes?.provider || 'AI2';
+
+  for (let i = 0; i < records.length; i++) {
+    const r = records[i];
+    if (r.needsConfirmation) continue;
+
+    const w1 = normalizeWeight(r.weight);
+    if (w1 <= 0) continue;
+
+    if (m2Entries.length > 0) {
+      const rPlateDigits = normalizePlate(r.plateNumber || '').replace(/[^0-9]/g, '');
+      let m2 = null;
+      if (rPlateDigits && m2Entries.length > 1) {
+        m2 = m2Entries.find((e) => {
+          const p = normalizePlate(e.plate_number || '', message.text || '').replace(/[^0-9]/g, '');
+          return p && (p === rPlateDigits || p.includes(rPlateDigits) || rPlateDigits.includes(p));
+        }) || m2Entries[i];
+      } else {
+        m2 = m2Entries[i] || (m2Entries.length === 1 ? m2Entries[0] : null);
+      }
+
+      if (m2) {
+        const m2Class = classifyWeight(
+          m2.weight_kg,
+          m2.waste_name || r.wasteName,
+          r.plateNumber,
+          cfg.COMPANY_TANKERS,
+          cfg.WASTE_KEYWORDS,
+          m2.unit_note || ''
+        );
+        const w2 = normalizeWeight(m2Class.weight);
+
+        if (w2 > 0 && w1 !== w2) {
+          r.suspect = true;
+          r.needsConfirmation = true;
+          r.rawWeight = w1;
+          r.proposedWeight = w2;
+          r.proposedUnitNote = `AI2 (${modelLabel}) đọc: ${w2.toLocaleString('vi-VN')} kg`;
+          r.confirmationReason = `Hai mô hình AI đọc lệch nhau: AI1 đọc ${w1.toLocaleString('vi-VN')} kg | AI2 (${modelLabel}) đọc ${w2.toLocaleString('vi-VN')} kg`;
+          r.suspectReason = r.confirmationReason;
+          console.warn(`  ⚠️ [Dual-OCR Lệch số] ${r.plateNumber || 'Không biển'}: AI1=${w1} kg vs AI2=${w2} kg -> Chuyển hỏi Telegram!`);
+          continue;
+        }
+      }
+    } else if (db) {
+      // Nếu không có mô hình 2 khả dụng -> kiểm tra xem số này có trùng mẫu từng bị sửa nhầm trước đây không
+      const confusion = findOcrConfusionMatch(db, { sender: message.sender || '', weight: w1 });
+      if (confusion) {
+        const suggested = normalizeWeight(confusion.corrected_weight);
+        if (suggested > 0 && suggested !== w1) {
+          r.suspect = true;
+          r.needsConfirmation = true;
+          r.rawWeight = w1;
+          r.proposedWeight = suggested;
+          r.proposedUnitNote = `Kinh nghiệm từng sửa (${confusion.ai_wrong_weight} → ${confusion.corrected_weight})`;
+          r.confirmationReason = `Trùng mẫu số AI từng đọc nhầm trước đây (${w1.toLocaleString('vi-VN')} kg → thực tế ${suggested.toLocaleString('vi-VN')} kg)`;
+          r.suspectReason = r.confirmationReason;
+          console.warn(`  ⚠️ [Kinh nghiệm OCR] Số ${w1} kg trùng mẫu từng sửa thành ${suggested} kg -> Chuyển hỏi Telegram!`);
+        }
+      }
+    }
+  }
+
+  return records;
+}
 export function initGemini() {
   return { processMessage };
 }
@@ -810,6 +1100,9 @@ export default {
   verifySuspectRecord,
   processMessage,
   applyMultiRowTruckWeightCheck,
+  buildCorrectionFewShotParts,
+  callSecondOcrModel,
+  crossVerifyRecordsWithSecondOcr,
   extractSourceFromContextText,
   parseGeminiResponse,
   QuotaExhaustedError,

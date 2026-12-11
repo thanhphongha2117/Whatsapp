@@ -11,6 +11,7 @@ import {
   resolvePendingConfirmation,
   markProcessed,
   extractCleanMsgId,
+  recordOcrCorrection,
 } from './database.js';
 import {
   initExcel,
@@ -47,6 +48,8 @@ export async function sendConfirmationToTelegram(bot, chatId, pendingData, db) {
   let text = '';
   let keyboard = null;
 
+  const isDualOcrConflict = /Hai mô hình AI đọc lệch nhau|Trùng mẫu số AI từng đọc nhầm/i.test(pendingData.reason || '');
+
   if (pendingData.isBlurry || pendingData.docType === 'Anh_mo') {
     text = [
       '⚠️ <b>CẦN XÁC NHẬN CHỨNG TỪ: HÌNH ẢNH MỜ / KHÔNG ĐỌC ĐƯỢC CHỮ</b>',
@@ -76,6 +79,39 @@ export async function sendConfirmationToTelegram(bot, chatId, pendingData, db) {
           {
             text: '⏭️ Bỏ qua tin này',
             callback_data: `conf_skip:${pendingId}`,
+          },
+        ],
+      ],
+    };
+  } else if (isDualOcrConflict) {
+    text = [
+      '🔍 <b>ĐỐI CHIẾU CHÉO PHÁT HIỆN LỆCH SỐ CHỨNG TỪ</b>',
+      '',
+      `• <b>Biển số:</b> ${pendingData.plateNumber || 'Chưa rõ'}`,
+      `• <b>Nguồn thải:</b> ${pendingData.source || 'Chưa rõ'}`,
+      `• <b>Loại chất thải:</b> ${pendingData.wasteName || 'Nước thải'}`,
+      `• <b>Thời gian:</b> ${pendingData.time || ''} ngày ${pendingData.date || ''}`,
+      `• <b>Chi tiết lệch:</b> ${pendingData.reason}`,
+      '',
+      '👉 <i>Vui lòng chọn số đúng bên dưới (hệ thống sẽ ghi nhớ để tránh nhầm lần sau):</i>',
+    ].join('\n');
+
+    keyboard = {
+      inline_keyboard: [
+        [
+          {
+            text: `✅ Chọn: ${formatNumber(propWt)} kg`,
+            callback_data: `conf_appr:${pendingId}`,
+          },
+          {
+            text: `✅ Chọn: ${formatNumber(rawWt)} kg`,
+            callback_data: `conf_keep:${pendingId}`,
+          },
+        ],
+        [
+          {
+            text: '✏️ Nhập số kg khác',
+            callback_data: `conf_edit:${pendingId}`,
           },
         ],
       ],
@@ -262,6 +298,28 @@ async function executeConfirmPending(bot, chatId, db, excelPath, pending, { targ
         weight: parsedWeight,
         status: 'done',
       });
+    }
+
+    // Tự động lưu kinh nghiệm nếu là đối chiếu 2 mô hình lệch nhau hoặc người dùng nhập tay sửa số AI
+    const rawNum = parseInt(String(pending.raw_weight || '').replace(/\D/g, ''), 10);
+    const propNum = parseInt(String(pending.proposed_weight || '').replace(/\D/g, ''), 10);
+    const isDualOrConfusion = /Hai mô hình AI đọc lệch nhau|Trùng mẫu số AI từng đọc nhầm/i.test(pending.reason || '');
+    if (isDualOrConfusion || resolveStatus === 'custom') {
+      const wrongNum = (!isNaN(rawNum) && rawNum > 0 && rawNum !== parsedWeight)
+        ? rawNum
+        : ((!isNaN(propNum) && propNum > 0 && propNum !== parsedWeight) ? propNum : null);
+      if (wrongNum) {
+        recordOcrCorrection(db, {
+          msgId: pending.msg_id,
+          sender: pending.sender || '',
+          source: pending.source || '',
+          wasteName: pending.waste_name || '',
+          plateNumber: pending.plate_number || '',
+          aiWrongWeight: String(wrongNum),
+          correctedWeight: String(parsedWeight),
+          note: resolveStatus === 'custom' ? 'Quản lý sửa tay qua Telegram' : (pending.reason || ''),
+        });
+      }
     }
   }
 
@@ -496,12 +554,13 @@ export async function handleCustomConfirmationText(bot, msg, db, excelPath) {
     }
   }
 
-  // 2. Nhận diện lệnh điều chỉnh trực tiếp từ quản lý (VD: "sửa xe 04155 thành 5000 kg", "sửa xe 04155 thành 1,5 m3")
-  const editMatch = text.match(/sửa\s+xe\s*([0-9]{4,5}|99[A-Z0-9\.\-]+)\s*(?:thành|thành\s*khối\s*lượng|là)?\s*([0-9]+(?:[.,][0-9]+)?)\s*(kg|tấn|tan|khối|khoi|m3|m³)?/i);
+  // 2. Nhận diện lệnh điều chỉnh trực tiếp từ quản lý (VD: "sửa xe 04155 thành 5000 kg", "sửa xe 12436 ngày 11/12 thành 4000 kg")
+  const editMatch = text.match(/sửa\s+xe\s*([0-9]{4,5}|99[A-Z0-9\.\-]+)(?:\s+ngày\s+(\d{1,2}[\/\-]\d{1,2}(?:[\/\-]\d{2,4})?))?\s*(?:thành|thành\s*khối\s*lượng|là)?\s*([0-9]+(?:[.,][0-9]+)?)\s*(kg|tấn|tan|khối|khoi|m3|m³)?/i);
   if (editMatch) {
     const plateQuery = editMatch[1].replace(/[^0-9]/g, '');
-    let rawNumStr = editMatch[2].trim();
-    const editUnitStr = (editMatch[3] || '').toLowerCase();
+    const tripDateQuery = editMatch[2] ? editMatch[2].trim() : '';
+    let rawNumStr = editMatch[3].trim();
+    const editUnitStr = (editMatch[4] || '').toLowerCase();
     let targetNum = 0;
 
     if (rawNumStr.includes(',') && !rawNumStr.includes('.')) {
@@ -515,19 +574,37 @@ export async function handleCustomConfirmationText(bot, msg, db, excelPath) {
     if (!isNaN(targetNum) && targetNum > 0) {
       const updated = await updateRecordInExcel(excelPath, {
         plateNumber: plateQuery,
+        tripDate: tripDateQuery || undefined,
         newWeight: targetNum,
         newNote: `Sửa theo yêu cầu Telegram: ${formatNumber(targetNum)} kg`,
       });
 
       if (updated) {
+        let learned = false;
+        if (db) {
+          const oldWeightNum = parseInt(String(updated.oldWeight || '').replace(/\D/g, ''), 10);
+          if (!isNaN(oldWeightNum) && oldWeightNum > 0 && oldWeightNum !== targetNum) {
+            const corrId = recordOcrCorrection(db, {
+              msgId: updated.msgId || '',
+              source: updated.source || '',
+              wasteName: updated.wasteName || '',
+              plateNumber: updated.plateNumber || '',
+              aiWrongWeight: String(oldWeightNum),
+              correctedWeight: String(targetNum),
+              note: 'Quản lý sửa trực tiếp qua Telegram',
+            });
+            learned = Boolean(corrId);
+          }
+        }
         if (bot && chatId) {
           const reply = [
             '✅ <b>ĐÃ SỬA SỐ LIỆU THÀNH CÔNG:</b>',
-            `• Xe: <b>${updated.plateNumber}</b> (Dòng ${updated.rowNumber})`,
+            `• Xe: <b>${updated.plateNumber}</b> (Dòng ${updated.rowNumber}${updated.date ? `, ngày ${updated.date}` : ''})`,
             `• Nguồn thải: <b>${updated.source}</b>`,
             `• Khối lượng cũ: <code>${updated.oldWeight}</code>`,
             `• Khối lượng mới: <b>${formatNumber(targetNum)} kg</b>`,
             '• File Excel và các báo cáo đã tự động đồng bộ.',
+            ...(learned ? ['🧠 <i>Đã lưu ca sửa này vào bộ nhớ kinh nghiệm để AI tự đối chiếu tránh nhầm lại ở các lần sau.</i>'] : []),
           ].join('\n');
           await bot.sendMessage(chatId, reply, { parse_mode: 'HTML' });
         }

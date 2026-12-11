@@ -389,8 +389,8 @@ export async function main(options = {}) {
 
           console.log(`🔍 ${progressTag} Đang xử lý: ${msg.sender} (${msg.date} ${msg.time}) ${msg.hasImage ? '📷 [Có ảnh]' : '💬 [Text]'}`);
 
-          // CHỐT CHẶN 2 & 3: Xử lý qua processor (Row-Count & Sanity Verification)
-          const result = await processMessage(msg);
+          // CHỐT CHẶN 2 & 3: Xử lý qua processor (Row-Count, Sanity Verification, Dual-OCR & Kinh nghiệm OCR)
+          const result = await processMessage(msg, { db, enableDualOcr: config.ENABLE_DUAL_OCR });
           const records = result.records || [];
 
           if (records && records.length > 0) {
@@ -623,7 +623,7 @@ export async function main(options = {}) {
                 console.log(`  ✅ Đã tải lại thành công ảnh cho tin ${failedMsg.msgId}: ${savedPath}`);
 
                 // Xử lý trích xuất chứng từ cho ảnh vừa phục hồi
-                const retryResult = await processMessage(failedMsg);
+                const retryResult = await processMessage(failedMsg, { db, enableDualOcr: config.ENABLE_DUAL_OCR });
                 const retryRecords = retryResult.records || [];
                 for (const r of retryRecords) {
                   if (!r.needsConfirmation) {

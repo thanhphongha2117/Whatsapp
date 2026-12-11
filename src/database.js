@@ -89,6 +89,24 @@ export function initDB(dbPath) {
       sent_at       TEXT
     );
     CREATE INDEX IF NOT EXISTS idx_wa_alert_status ON whatsapp_alert_queue(status);
+
+    CREATE TABLE IF NOT EXISTS ocr_corrections (
+      id                INTEGER PRIMARY KEY AUTOINCREMENT,
+      msg_id            TEXT,
+      sender            TEXT,
+      source            TEXT,
+      waste_name        TEXT,
+      plate_number      TEXT,
+      image_path        TEXT,
+      ai_wrong_weight   TEXT NOT NULL,
+      corrected_weight  TEXT NOT NULL,
+      note              TEXT,
+      hit_count         INTEGER DEFAULT 1,
+      created_at        TEXT DEFAULT CURRENT_TIMESTAMP,
+      updated_at        TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS idx_ocr_corr_sender ON ocr_corrections(sender);
+    CREATE INDEX IF NOT EXISTS idx_ocr_corr_msg ON ocr_corrections(msg_id);
   `);
 
   
@@ -1052,6 +1070,24 @@ function ensureWhatsAppAlertQueueTable(db) {
       sent_at       TEXT
     );
     CREATE INDEX IF NOT EXISTS idx_wa_alert_status ON whatsapp_alert_queue(status);
+
+    CREATE TABLE IF NOT EXISTS ocr_corrections (
+      id                INTEGER PRIMARY KEY AUTOINCREMENT,
+      msg_id            TEXT,
+      sender            TEXT,
+      source            TEXT,
+      waste_name        TEXT,
+      plate_number      TEXT,
+      image_path        TEXT,
+      ai_wrong_weight   TEXT NOT NULL,
+      corrected_weight  TEXT NOT NULL,
+      note              TEXT,
+      hit_count         INTEGER DEFAULT 1,
+      created_at        TEXT DEFAULT CURRENT_TIMESTAMP,
+      updated_at        TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS idx_ocr_corr_sender ON ocr_corrections(sender);
+    CREATE INDEX IF NOT EXISTS idx_ocr_corr_msg ON ocr_corrections(msg_id);
   `);
 }
 
@@ -1181,6 +1217,186 @@ export function markPendingExcelAsDone(db, msgIds) {
   return count;
 }
 
+function ensureOcrCorrectionsTable(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS ocr_corrections (
+      id                INTEGER PRIMARY KEY AUTOINCREMENT,
+      msg_id            TEXT,
+      sender            TEXT,
+      source            TEXT,
+      waste_name        TEXT,
+      plate_number      TEXT,
+      image_path        TEXT,
+      ai_wrong_weight   TEXT NOT NULL,
+      corrected_weight  TEXT NOT NULL,
+      note              TEXT,
+      hit_count         INTEGER DEFAULT 1,
+      created_at        TEXT DEFAULT CURRENT_TIMESTAMP,
+      updated_at        TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS idx_ocr_corr_sender ON ocr_corrections(sender);
+    CREATE INDEX IF NOT EXISTS idx_ocr_corr_msg ON ocr_corrections(msg_id);
+  `);
+}
+
+/**
+ * Lấy thông tin 1 tin nhắn đã xử lý theo msg_id (hỗ trợ cả raw data-id lẫn clean id)
+ * @param {Database.Database} db
+ * @param {string} msgId
+ * @returns {object|null}
+ */
+export function getProcessedMessageById(db, msgId) {
+  if (!db || !msgId) return null;
+  try {
+    const clean = extractCleanMsgId(msgId);
+    return (
+      db.prepare('SELECT * FROM processed_messages WHERE msg_id = ? OR msg_id = ? LIMIT 1').get(String(msgId), clean) ||
+      null
+    );
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Lưu lại kinh nghiệm từ một lần người dùng sửa số liệu AI đọc nhầm
+ * @param {Database.Database} db
+ * @param {object} params
+ * @returns {number|null}
+ */
+export function recordOcrCorrection(db, {
+  msgId = '',
+  sender = '',
+  source = '',
+  wasteName = '',
+  plateNumber = '',
+  imagePath = '',
+  aiWrongWeight,
+  correctedWeight,
+  note = '',
+} = {}) {
+  if (!db) return null;
+  const wrongStr = String(aiWrongWeight ?? '').trim();
+  const rightStr = String(correctedWeight ?? '').trim();
+  if (!wrongStr || !rightStr || wrongStr === rightStr) return null;
+
+  try {
+    ensureOcrCorrectionsTable(db);
+    const cleanId = msgId ? extractCleanMsgId(msgId) : '';
+    let resolvedImage = imagePath || '';
+    let resolvedSender = sender || '';
+    if (msgId && (!resolvedImage || !resolvedSender)) {
+      const pm = getProcessedMessageById(db, msgId);
+      if (pm) {
+        if (!resolvedImage && pm.image_path) resolvedImage = pm.image_path;
+        if (!resolvedSender && pm.sender) resolvedSender = pm.sender;
+      }
+    }
+
+    if (cleanId) {
+      const existing = db.prepare(
+        'SELECT id FROM ocr_corrections WHERE msg_id = ? AND ai_wrong_weight = ? AND corrected_weight = ? LIMIT 1'
+      ).get(cleanId, wrongStr, rightStr);
+      if (existing) {
+        db.prepare(
+          'UPDATE ocr_corrections SET hit_count = hit_count + 1, updated_at = CURRENT_TIMESTAMP, image_path = COALESCE(NULLIF(?, \'\'), image_path) WHERE id = ?'
+        ).run(resolvedImage, existing.id);
+        return existing.id;
+      }
+    }
+
+    const res = db.prepare(`
+      INSERT INTO ocr_corrections (
+        msg_id, sender, source, waste_name, plate_number, image_path,
+        ai_wrong_weight, corrected_weight, note
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      cleanId,
+      String(resolvedSender || ''),
+      String(source || ''),
+      String(wasteName || ''),
+      String(plateNumber || ''),
+      String(resolvedImage || ''),
+      wrongStr,
+      rightStr,
+      String(note || '').slice(0, 300)
+    );
+    return Number(res.lastInsertRowid);
+  } catch (err) {
+    console.warn('⚠️ Lỗi khi lưu kinh nghiệm sửa OCR:', err.message);
+    return null;
+  }
+}
+
+/**
+ * Lấy tối đa N kinh nghiệm sửa OCR liên quan nhất (ưu tiên cùng người gửi/lái xe, rồi cùng nguồn thải)
+ * @param {Database.Database} db
+ * @param {object} [options]
+ * @returns {Array<object>}
+ */
+export function getRelevantOcrCorrections(db, { sender = '', source = '', limit = 3 } = {}) {
+  if (!db) return [];
+  try {
+    ensureOcrCorrectionsTable(db);
+    const all = db.prepare('SELECT * FROM ocr_corrections ORDER BY id DESC LIMIT 50').all();
+    if (!all || all.length === 0) return [];
+
+    const sLower = String(sender || '').trim().toLowerCase();
+    const srcLower = String(source || '').trim().toLowerCase();
+
+    const scored = all.map((row) => {
+      let score = 0;
+      const rSender = String(row.sender || '').trim().toLowerCase();
+      const rSource = String(row.source || '').trim().toLowerCase();
+      if (sLower && rSender && (rSender === sLower || rSender.includes(sLower) || sLower.includes(rSender))) {
+        score += 100;
+      }
+      if (srcLower && rSource && (rSource === srcLower || rSource.includes(srcLower) || srcLower.includes(rSource))) {
+        score += 40;
+      }
+      if (row.image_path) score += 10;
+      return { row, score };
+    });
+
+    scored.sort((a, b) => (b.score - a.score) || (b.row.id - a.row.id));
+    return scored.slice(0, limit).map((s) => s.row);
+  } catch (err) {
+    console.warn('⚠️ Lỗi đọc kinh nghiệm sửa OCR:', err.message);
+    return [];
+  }
+}
+
+/**
+ * Kiểm tra xem khối lượng mới trích xuất có trùng với một mẫu số AI từng đọc nhầm trước đây không
+ * @param {Database.Database} db
+ * @param {object} params
+ * @returns {object|null}
+ */
+export function findOcrConfusionMatch(db, { sender = '', weight } = {}) {
+  if (!db || weight === undefined || weight === null) return null;
+  const num = parseInt(String(weight).replace(/\D/g, ''), 10);
+  if (isNaN(num) || num <= 0) return null;
+
+  try {
+    ensureOcrCorrectionsTable(db);
+    const rows = db.prepare('SELECT * FROM ocr_corrections ORDER BY id DESC LIMIT 50').all();
+    const sLower = String(sender || '').trim().toLowerCase();
+    let fallbackMatch = null;
+    for (const row of rows) {
+      const wrongNum = parseInt(String(row.ai_wrong_weight || '').replace(/\D/g, ''), 10);
+      if (wrongNum !== num) continue;
+      const rSender = String(row.sender || '').trim().toLowerCase();
+      if (sLower && rSender && (rSender === sLower || rSender.includes(sLower) || sLower.includes(rSender))) {
+        return row;
+      }
+      if (!fallbackMatch) fallbackMatch = row;
+    }
+    return fallbackMatch;
+  } catch {
+    return null;
+  }
+}
+
 export default {
   initDB,
   isProcessed,
@@ -1215,4 +1431,8 @@ export default {
   getPendingWhatsAppAlerts,
   markWhatsAppAlertSent,
   markWhatsAppAlertFailed,
+  getProcessedMessageById,
+  recordOcrCorrection,
+  getRelevantOcrCorrections,
+  findOcrConfusionMatch,
 };
