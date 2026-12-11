@@ -894,6 +894,10 @@ const SECOND_OCR_ENDPOINTS = {
     url: 'https://openrouter.ai/api/v1/chat/completions',
     defaultModel: 'openrouter/free',
   },
+  mistral: {
+    url: 'https://api.mistral.ai/v1/chat/completions',
+    defaultModel: 'pixtral-12b-2409',
+  },
   openai: {
     url: 'https://api.openai.com/v1/chat/completions',
     defaultModel: 'gpt-4.1-mini',
@@ -954,22 +958,21 @@ export async function callSecondOcrModel({
       if (!res.ok) {
         const errTxt = await res.text().catch(() => '');
         console.warn(`⚠️ [Dual-OCR:${provider}] HTTP ${res.status}: ${errTxt.slice(0, 150)}`);
-        return null;
+      } else {
+        const data = await res.json();
+        const rawText = data.choices?.[0]?.message?.content || '';
+        const parsed = parseGeminiResponse(rawText);
+        const entries = Array.isArray(parsed.entries) ? parsed.entries : [];
+        if (entries.length > 0) return { entries, provider, model };
       }
-      const data = await res.json();
-      const rawText = data.choices?.[0]?.message?.content || '';
-      const parsed = parseGeminiResponse(rawText);
-      const entries = Array.isArray(parsed.entries) ? parsed.entries : [];
-      return entries.length > 0 ? { entries, provider, model } : null;
     } catch (err) {
       console.warn(`⚠️ [Dual-OCR:${provider}] Lỗi gọi mô hình 2:`, err.message);
-      return null;
     }
   }
 
-  // 2. Nhánh mặc định không mất phí ngoài: Đối chiếu chéo bằng Gemini Pro / Flash độc lập (nếu có GOOGLE_API_KEY)
+  // 2. Fallback tự động sang đối chiếu chéo Gemini Pro nếu provider ngoài lỗi hoặc không có key ngoài (và có GOOGLE_API_KEY)
   if (cfg.GOOGLE_API_KEY || (cfg.GOOGLE_API_KEYS && cfg.GOOGLE_API_KEYS.length > 0)) {
-    const crossModel = cfg.SECOND_OCR_MODEL || 'gemini-2.5-pro';
+    const crossModel = provider === 'gemini_cross' && cfg.SECOND_OCR_MODEL ? cfg.SECOND_OCR_MODEL : 'gemini-2.5-pro';
     try {
       const parts = [
         { text: crossPrompt },

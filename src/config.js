@@ -100,24 +100,27 @@ const MIN_TEXT_LENGTH = parseInt(process.env.MIN_TEXT_LENGTH, 10) || 5;
 const COMPANY_TANKERS = ['99C-04155', '99C-09755', '99C-12650', '99H-09228'];
 const COMPANY_TANKER_NUMBERS = ['04155', '09755', '12650', '09228'];
 
-// Cấu hình Dual-OCR (đối chiếu chéo mô hình thứ 2, ưu tiên API miễn phí không phí hàng tháng như Groq / OpenRouter)
+// Cấu hình Dual-OCR (đối chiếu chéo mô hình thứ 2, ưu tiên API miễn phí không phí hàng tháng như OpenRouter / Mistral)
 const SECOND_OCR_API_KEY = (
   process.env.SECOND_OCR_API_KEY ||
-  process.env.GROQ_API_KEY ||
   process.env.OPENROUTER_API_KEY ||
+  process.env.MISTRAL_API_KEY ||
   process.env.OPENAI_API_KEY ||
+  process.env.GROQ_API_KEY ||
   ''
 ).trim();
 
 const SECOND_OCR_PROVIDER = (
   process.env.SECOND_OCR_PROVIDER ||
-  (process.env.GROQ_API_KEY
-    ? 'groq'
-    : process.env.OPENROUTER_API_KEY
-      ? 'openrouter'
+  (process.env.OPENROUTER_API_KEY
+    ? 'openrouter'
+    : process.env.MISTRAL_API_KEY
+      ? 'mistral'
       : process.env.OPENAI_API_KEY
         ? 'openai'
-        : 'gemini_cross')
+        : process.env.GROQ_API_KEY
+          ? 'groq'
+          : 'gemini_cross')
 ).trim().toLowerCase();
 
 const SECOND_OCR_MODEL = (process.env.SECOND_OCR_MODEL || '').trim();
