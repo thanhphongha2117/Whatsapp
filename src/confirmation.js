@@ -12,6 +12,8 @@ import {
   markProcessed,
   extractCleanMsgId,
   recordOcrCorrection,
+  getBotState,
+  setBotState,
 } from './database.js';
 import {
   initExcel,
@@ -268,6 +270,8 @@ async function executeConfirmPending(bot, chatId, db, excelPath, pending, { targ
     docType: pending.doc_type || 'Chứng từ',
     sender: pending.sender || '',
     note: note || pending.proposed_unit_note || '',
+    highlightYellow: true,
+    isConfirmedFromTelegram: true,
   };
 
   await appendRecords(workbook, [newRecord]);
@@ -494,6 +498,112 @@ function getWeightMultiplierToKg(unitStr, fullText = '') {
 }
 
 /**
+ * Phân tích câu lệnh sửa số liệu tự nhiên từ quản lý trên Telegram
+ * Hỗ trợ: "sửa xe 12436 thành 4000 kg", "sửa khối lượng Samsung SEVT sáng nay thành 10000kg",
+ * "sửa Da all Vina ngày 11/12 thành 4 tấn", "sửa lại thành 4000 kg" (ngữ cảnh)
+ * @param {string} text
+ * @param {Date} [now]
+ * @returns {object|null}
+ */
+export function parseNaturalEditCommand(text, now = new Date()) {
+  if (!text || typeof text !== 'string') return null;
+  const trimmed = text.trim();
+  const editRegex = /(?:^|\b)(?:sửa|đổi|chỉnh|cập\s*nhật)\b([\s\S]*?)\b(?:thành|sang|về|là)\s+([0-9]+(?:[.,][0-9]+)?)\s*(kg|kí|ký|tấn|tan|khối|khoi|m3|m³)?\b/i;
+  const m = trimmed.match(editRegex);
+  if (!m) return null;
+
+  let body = (m[1] || '').trim();
+  const rawNumStr = m[2].trim();
+  const unitStr = (m[3] || '').toLowerCase();
+
+  let targetNum = 0;
+  if (rawNumStr.includes(',') && !rawNumStr.includes('.')) {
+    targetNum = parseFloat(rawNumStr.replace(',', '.'));
+  } else {
+    targetNum = parseFloat(rawNumStr.replace(/,/g, ''));
+  }
+  targetNum = Math.round(targetNum * getWeightMultiplierToKg(unitStr, trimmed));
+  if (isNaN(targetNum) || targetNum <= 0) return null;
+
+  // 1. Trích xuất biển số nếu có
+  let plateQuery = '';
+  const plateMatch = body.match(/(?:xe|biển(?:\s*số)?)\s*([0-9]{4,5}|99[A-Z0-9\.\-]+)/i) || body.match(/\b(99[A-Z]\-?[0-9.]{4,6})\b/i);
+  if (plateMatch) {
+    plateQuery = plateMatch[1].replace(/[^0-9]/g, '');
+    body = body.replace(plateMatch[0], ' ');
+  }
+
+  // 2. Trích xuất ngày & buổi (sáng nay, chiều nay, hôm nay, hôm qua, ngày DD/MM)
+  const fmtISO = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  let tripDateQuery = '';
+  let timeWindow = null;
+
+  if (/\bsáng\s*(?:hôm\s*)?nay\b/i.test(body)) {
+    tripDateQuery = fmtISO(now);
+    timeWindow = [0, 12];
+    body = body.replace(/\bsáng\s*(?:hôm\s*)?nay\b/gi, ' ');
+  } else if (/\bchiều\s*(?:hôm\s*)?nay\b/i.test(body)) {
+    tripDateQuery = fmtISO(now);
+    timeWindow = [12, 18];
+    body = body.replace(/\bchiều\s*(?:hôm\s*)?nay\b/gi, ' ');
+  } else if (/\btối\s*(?:hôm\s*)?nay\b/i.test(body)) {
+    tripDateQuery = fmtISO(now);
+    timeWindow = [18, 23];
+    body = body.replace(/\btối\s*(?:hôm\s*)?nay\b/gi, ' ');
+  } else if (/\bhôm\s*nay\b/i.test(body)) {
+    tripDateQuery = fmtISO(now);
+    body = body.replace(/\bhôm\s*nay\b/gi, ' ');
+  } else if (/\bsáng\s*hôm\s*qua\b/i.test(body)) {
+    const yest = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+    tripDateQuery = fmtISO(yest);
+    timeWindow = [0, 12];
+    body = body.replace(/\bsáng\s*hôm\s*qua\b/gi, ' ');
+  } else if (/\bchiều\s*hôm\s*qua\b/i.test(body)) {
+    const yest = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+    tripDateQuery = fmtISO(yest);
+    timeWindow = [12, 18];
+    body = body.replace(/\bchiều\s*hôm\s*qua\b/gi, ' ');
+  } else if (/\bhôm\s*qua\b/i.test(body)) {
+    const yest = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+    tripDateQuery = fmtISO(yest);
+    body = body.replace(/\bhôm\s*qua\b/gi, ' ');
+  }
+
+  const dateMatch = body.match(/(?:ngày\s+)?(\d{1,2})[\/\-](\d{1,2})(?:[\/\-](\d{2,4}))?/i);
+  if (dateMatch) {
+    const d = parseInt(dateMatch[1], 10);
+    const mo = parseInt(dateMatch[2], 10);
+    let yr = dateMatch[3] ? parseInt(dateMatch[3], 10) : now.getFullYear();
+    if (yr < 100) yr += 2000;
+    tripDateQuery = `${yr}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    body = body.replace(dateMatch[0], ' ');
+  }
+
+  // 3. Trích xuất giờ cụ thể (VD: "lúc 9h58", "09:58")
+  let tripTimeQuery = '';
+  const timeMatch = body.match(/(?:lúc\s+)?(\d{1,2})(?:h|:)(\d{2})\b/i);
+  if (timeMatch) {
+    tripTimeQuery = `${String(parseInt(timeMatch[1], 10)).padStart(2, '0')}:${timeMatch[2]}`;
+    body = body.replace(timeMatch[0], ' ');
+  }
+
+  // 4. Phần còn lại là tên công ty / nguồn thải (nếu có)
+  const sourceQuery = body
+    .replace(/\b(?:lại|khối\s*lượng|số\s*liệu|số\s*cân|chuyến|dòng|của|tại|ở|ngày|lúc|xe)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  return {
+    targetNum,
+    plateQuery,
+    sourceQuery,
+    tripDateQuery,
+    tripTimeQuery,
+    timeWindow,
+  };
+}
+
+/**
  * Xử lý tin nhắn văn bản nhập số trực tiếp hoặc lệnh sửa khối lượng từ người dùng Telegram
  * @param {object} bot
  * @param {object} msg
@@ -501,9 +611,10 @@ function getWeightMultiplierToKg(unitStr, fullText = '') {
  * @param {string} excelPath
  * @returns {Promise<boolean>} True nếu đã xử lý điều chỉnh số liệu
  */
-export async function handleCustomConfirmationText(bot, msg, db, excelPath) {
+export async function handleCustomConfirmationText(bot, msg, db, excelPath, options = {}) {
   const text = (msg.text || '').trim();
   const chatId = String(msg.chat.id);
+  const now = options.now instanceof Date ? options.now : new Date();
 
   // 1. Kiểm tra xem có yêu cầu nào đang chờ nhập số ('waiting_input') của ĐÚNG chat_id này không
   if (db) {
@@ -554,34 +665,52 @@ export async function handleCustomConfirmationText(bot, msg, db, excelPath) {
     }
   }
 
-  // 2. Nhận diện lệnh điều chỉnh trực tiếp từ quản lý (VD: "sửa xe 04155 thành 5000 kg", "sửa xe 12436 ngày 11/12 thành 4000 kg")
-  const editMatch = text.match(/sửa\s+xe\s*([0-9]{4,5}|99[A-Z0-9\.\-]+)(?:\s+ngày\s+(\d{1,2}[\/\-]\d{1,2}(?:[\/\-]\d{2,4})?))?\s*(?:thành|thành\s*khối\s*lượng|là)?\s*([0-9]+(?:[.,][0-9]+)?)\s*(kg|tấn|tan|khối|khoi|m3|m³)?/i);
-  if (editMatch) {
-    const plateQuery = editMatch[1].replace(/[^0-9]/g, '');
-    const tripDateQuery = editMatch[2] ? editMatch[2].trim() : '';
-    let rawNumStr = editMatch[3].trim();
-    const editUnitStr = (editMatch[4] || '').toLowerCase();
-    let targetNum = 0;
+  // 2. Nhận diện lệnh điều chỉnh tự nhiên từ quản lý (theo biển số, tên công ty, ngày/buổi/giờ hoặc ngữ cảnh gần nhất)
+  const parsedEdit = parseNaturalEditCommand(text, now);
+  if (parsedEdit) {
+    let { targetNum, plateQuery, sourceQuery, tripDateQuery, tripTimeQuery, timeWindow } = parsedEdit;
 
-    if (rawNumStr.includes(',') && !rawNumStr.includes('.')) {
-      targetNum = parseFloat(rawNumStr.replace(',', '.'));
-    } else {
-      targetNum = parseFloat(rawNumStr.replace(/,/g, ''));
+    // Nếu người dùng nói chung chung ("sửa lại thành 4000kg") -> lấy ngữ cảnh chuyến vừa sửa trong 30 phút gần nhất
+    if (!plateQuery && !sourceQuery && !tripDateQuery && !tripTimeQuery && db) {
+      try {
+        const ctxRaw = getBotState(db, `last_edit_context:${chatId}`, null);
+        if (ctxRaw) {
+          const ctx = JSON.parse(ctxRaw);
+          if (ctx.updatedAt && now.getTime() - ctx.updatedAt <= 30 * 60 * 1000) {
+            plateQuery = ctx.plateNumber || '';
+            sourceQuery = ctx.source || '';
+            tripDateQuery = ctx.date || '';
+            tripTimeQuery = ctx.time || '';
+            if (ctx.timeWindow) timeWindow = ctx.timeWindow;
+          }
+        }
+      } catch {}
     }
 
-    targetNum = Math.round(targetNum * getWeightMultiplierToKg(editUnitStr, text));
-
-    if (!isNaN(targetNum) && targetNum > 0) {
+    if (plateQuery || sourceQuery || tripDateQuery || tripTimeQuery) {
       const updated = await updateRecordInExcel(excelPath, {
-        plateNumber: plateQuery,
+        plateNumber: plateQuery || undefined,
+        source: sourceQuery || undefined,
         tripDate: tripDateQuery || undefined,
+        tripTime: tripTimeQuery || undefined,
+        timeWindow: timeWindow || undefined,
         newWeight: targetNum,
         newNote: `Sửa theo yêu cầu Telegram: ${formatNumber(targetNum)} kg`,
+        highlightYellow: true,
       });
 
       if (updated) {
         let learned = false;
         if (db) {
+          setBotState(db, `last_edit_context:${chatId}`, JSON.stringify({
+            plateNumber: updated.plateNumber || '',
+            source: updated.source || '',
+            date: updated.date || '',
+            time: updated.time || '',
+            timeWindow: timeWindow || null,
+            updatedAt: now.getTime(),
+          }));
+
           const oldWeightNum = parseInt(String(updated.oldWeight || '').replace(/\D/g, ''), 10);
           if (!isNaN(oldWeightNum) && oldWeightNum > 0 && oldWeightNum !== targetNum) {
             const corrId = recordOcrCorrection(db, {
@@ -598,12 +727,12 @@ export async function handleCustomConfirmationText(bot, msg, db, excelPath) {
         }
         if (bot && chatId) {
           const reply = [
-            '✅ <b>ĐÃ SỬA SỐ LIỆU THÀNH CÔNG:</b>',
-            `• Xe: <b>${updated.plateNumber}</b> (Dòng ${updated.rowNumber}${updated.date ? `, ngày ${updated.date}` : ''})`,
+            '✅ <b>ĐÃ SỬA SỐ LIỆU & BÔI VÀNG THÀNH CÔNG:</b>',
+            `• Xe: <b>${updated.plateNumber || 'Không rõ'}</b> (Dòng ${updated.rowNumber}${updated.date ? `, ngày ${updated.date}` : ''}${updated.time ? ` lúc ${updated.time}` : ''})`,
             `• Nguồn thải: <b>${updated.source}</b>`,
             `• Khối lượng cũ: <code>${updated.oldWeight}</code>`,
             `• Khối lượng mới: <b>${formatNumber(targetNum)} kg</b>`,
-            '• File Excel và các báo cáo đã tự động đồng bộ.',
+            '• File Excel đã tự động đồng bộ và bôi vàng để bạn tiện kiểm tra lại.',
             ...(learned ? ['🧠 <i>Đã lưu ca sửa này vào bộ nhớ kinh nghiệm để AI tự đối chiếu tránh nhầm lại ở các lần sau.</i>'] : []),
           ].join('\n');
           await bot.sendMessage(chatId, reply, { parse_mode: 'HTML' });
@@ -611,9 +740,10 @@ export async function handleCustomConfirmationText(bot, msg, db, excelPath) {
         return true;
       } else {
         if (bot && chatId) {
-          await bot.sendMessage(chatId, `⚠️ Không tìm thấy chuyến xe khớp với biển số "${plateQuery}" trong file Excel để sửa.`);
+          const hint = [plateQuery && `biển "${plateQuery}"`, sourceQuery && `nguồn "${sourceQuery}"`, tripDateQuery && `ngày ${tripDateQuery}`].filter(Boolean).join(', ');
+          await bot.sendMessage(chatId, `⚠️ Không tìm thấy chuyến xe khớp với (${hint}) trong file Excel để sửa.`);
         }
-        return false;
+        return true;
       }
     }
   }
@@ -625,4 +755,5 @@ export default {
   sendConfirmationToTelegram,
   handleConfirmationCallback,
   handleCustomConfirmationText,
+  parseNaturalEditCommand,
 };

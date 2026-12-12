@@ -74,6 +74,13 @@
       "covers": ["DUAL-OCR-CONSENSUS", "FEW-SHOT-OCR-LEARNING", "TELEGRAM-DIRECT-EDIT-LEARN"]
     },
     {
+      "id": "YELLOW-SMART-EDIT",
+      "name": "Bôi vàng dòng nghi ngờ/xác nhận Telegram, hiểu ngữ cảnh sửa tự nhiên & retry lỗi Telegram",
+      "file": "tests/yellow_and_smart_edit.test.js",
+      "blocking": true,
+      "covers": ["YELLOW-HIGHLIGHT-SUSPECT", "YELLOW-HIGHLIGHT-TELEGRAM", "TELEGRAM-SMART-EDIT-CONTEXT", "TELEGRAM-CALLAPI-RETRY"]
+    },
+    {
       "id": "NHOM-1A",
       "name": "Nhóm 1A: Chống xóa trắng Excel khi EBUSY/EPERM (BUG-01 & BUG-02)",
       "file": "tests/test_nhom_1a.js",

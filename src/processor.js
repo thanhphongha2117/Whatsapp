@@ -504,6 +504,7 @@ Trả về JSON kết quả xác minh:
       record.suspect = false;
       record.suspectReason = '';
       record.verified = true;
+      record.highlightYellow = true;
       record.verificationNote = verifiedNote || 'Đã xác minh lần 2';
       // Verify thành công và hết nghi vấn -> tắt needsConfirmation
       record.needsConfirmation = false;

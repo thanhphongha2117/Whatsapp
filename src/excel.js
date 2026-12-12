@@ -31,6 +31,23 @@ const HEADER_FILL = {
   fgColor: { argb: 'FF1F4E79' }, // Navy blue chuẩn
 };
 
+export const SUSPECT_YELLOW_FILL = {
+  type: 'pattern',
+  pattern: 'solid',
+  fgColor: { argb: 'FFFFFF66' }, // Vàng nổi bật cho dòng nghi ngờ / cần kiểm tra lại
+};
+
+/**
+ * Bôi vàng toàn bộ các ô trên một dòng Excel
+ * @param {ExcelJS.Row} row
+ */
+export function applyYellowHighlightToRow(row) {
+  if (!row) return;
+  row.eachCell({ includeEmpty: true }, (cell) => {
+    cell.fill = SUSPECT_YELLOW_FILL;
+  });
+}
+
 const HEADER_FONT = {
   name: 'Times New Roman',
   size: 11,
@@ -313,8 +330,15 @@ export async function appendRecords(workbook, records) {
 
     row.height = 22;
 
+    const shouldHighlightYellow = Boolean(
+      rec.highlightYellow || rec.suspect || rec.verified || rec.needsReview || rec.isConfirmedFromTelegram
+    );
+
     row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
       cell.border = THIN_BORDER;
+      if (shouldHighlightYellow) {
+        cell.fill = SUSPECT_YELLOW_FILL;
+      }
       if ([colStt, colNgay, colGio, colBienSo, colLoaiChungTu].includes(colNumber)) {
         cell.alignment = ALIGN_CENTER;
       } else if (colNumber === colKhoiLuong) {
@@ -617,7 +641,19 @@ export async function findRecordInExcel(filePath, { msgId, plateNumber, tripDate
  * @param {string} [params.reason]
  * @returns {Promise<object|null>}
  */
-export async function updateRecordInExcel(filePath, { msgId, plateNumber, tripDate, oldWeight: targetOldWeight, newWeight, newNote, reason = '' }) {
+export async function updateRecordInExcel(filePath, {
+  msgId,
+  plateNumber,
+  source: targetSource,
+  tripDate,
+  tripTime,
+  timeWindow,
+  oldWeight: targetOldWeight,
+  newWeight,
+  newNote,
+  highlightYellow = false,
+  reason = '',
+}) {
   if (!fs.existsSync(filePath)) return null;
 
   const workbook = new ExcelJS.Workbook();
@@ -644,10 +680,12 @@ export async function updateRecordInExcel(filePath, { msgId, plateNumber, tripDa
 
   const cleanTargetId = msgId ? (String(msgId).split('_').length >= 3 ? String(msgId).split('_')[2] : String(msgId)) : '';
   const targetOldWeightNum = targetOldWeight ? parseInt(String(targetOldWeight).replace(/\D/g, ''), 10) : NaN;
+  const targetSourceNorm = targetSource ? String(targetSource).trim().toLowerCase().replace(/\s+/g, ' ') : '';
+  const targetTimeStr = tripTime ? String(tripTime).trim() : '';
 
   let updatedInfo = null;
 
-  // Khi tìm theo biển số (không có msgId), quét ngược từ dưới lên để ưu tiên sửa chuyến mới nhất
+  // Khi tìm theo tiêu chí (không có msgId), quét ngược từ dưới lên để ưu tiên sửa chuyến mới nhất
   const startRow = cleanTargetId ? 2 : ws.rowCount;
   const endRow = cleanTargetId ? ws.rowCount : 2;
   const step = cleanTargetId ? 1 : -1;
@@ -660,17 +698,47 @@ export async function updateRecordInExcel(filePath, { msgId, plateNumber, tripDa
     const rowMsgId = colMsgId ? String(getSafeCellValue(row, colMsgId) || '').trim() : '';
     const cleanRowId = rowMsgId.split('_').length >= 3 ? rowMsgId.split('_')[2] : rowMsgId;
 
+    const rawHopDong = colHopDong ? getSafeCellValue(row, colHopDong) : '';
+    const rawCongTy = colCongTy ? getSafeCellValue(row, colCongTy) : '';
+    const rowSource = (rawCongTy ? String(rawCongTy?.text || rawCongTy).trim() : '') ||
+      (rawHopDong ? String(rawHopDong?.text || rawHopDong).trim() : '') ||
+      (getSafeCellValue(row, 4) ? String(getSafeCellValue(row, 4)).trim() : '');
+
     if (cleanTargetId && (rowMsgId === msgId || cleanRowId === cleanTargetId)) {
       matched = true;
-    } else if (!cleanTargetId && plateNumber) {
+    } else if (!cleanTargetId && (plateNumber || targetSourceNorm || tripDate || targetTimeStr)) {
       const rowPlate = normalizePlate(String(getSafeCellValue(row, colBienSo) || '')).replace(/[^0-9]/g, '');
-      const targetPlate = normalizePlate(String(plateNumber)).replace(/[^0-9]/g, '');
+      const targetPlate = plateNumber ? normalizePlate(String(plateNumber)).replace(/[^0-9]/g, '') : '';
+      const plateOk = !targetPlate || (rowPlate && (rowPlate === targetPlate || rowPlate.includes(targetPlate)));
+
+      const rowSourceNorm = rowSource.toLowerCase().replace(/\s+/g, ' ');
+      const sourceOk = !targetSourceNorm || (rowSourceNorm && (
+        rowSourceNorm.includes(targetSourceNorm) ||
+        targetSourceNorm.includes(rowSourceNorm)
+      ));
+
       const rowDateISO = normalizeDateToISO(getSafeCellValue(row, colNgay));
       const tripDateISO = tripDate ? normalizeDateToISO(tripDate) : '';
+      const dateOk = !tripDateISO || rowDateISO === tripDateISO;
+
+      const rawRowTime = getSafeCellValue(row, colGio);
+      const rowTimeStr = String(rawRowTime?.text ?? rawRowTime ?? '').trim();
+      const timeOk = !targetTimeStr || rowTimeStr === targetTimeStr || rowTimeStr.startsWith(targetTimeStr);
+
+      let windowOk = true;
+      if (Array.isArray(timeWindow) && timeWindow.length === 2) {
+        const tm = rowTimeStr.match(/(\d{1,2}):(\d{2})/);
+        if (tm) {
+          const h = parseInt(tm[1], 10);
+          windowOk = h >= timeWindow[0] && h <= timeWindow[1];
+        }
+      }
+
       const rawRowWeight = getSafeCellValue(row, colKhoiLuong);
       const rowWeightNum = parseInt(String(rawRowWeight?.text ?? rawRowWeight ?? '').replace(/\D/g, ''), 10);
       const oldWeightOk = isNaN(targetOldWeightNum) || rowWeightNum === targetOldWeightNum;
-      if (rowPlate && (rowPlate === targetPlate || rowPlate.includes(targetPlate)) && (!tripDateISO || rowDateISO === tripDateISO) && oldWeightOk) {
+
+      if (plateOk && sourceOk && dateOk && timeOk && windowOk && oldWeightOk) {
         matched = true;
       }
     }
@@ -678,9 +746,6 @@ export async function updateRecordInExcel(filePath, { msgId, plateNumber, tripDa
     if (matched && !updatedInfo) {
       const oldWeight = getSafeCellValue(row, colKhoiLuong);
       const oldNote = colGhiChu ? String(getSafeCellValue(row, colGhiChu) || '').trim() : '';
-      const rawHopDong = colHopDong ? getSafeCellValue(row, colHopDong) : '';
-      const rawCongTy = colCongTy ? getSafeCellValue(row, colCongTy) : '';
-      const source = (rawCongTy ? String(rawCongTy?.text || rawCongTy).trim() : '') || (rawHopDong ? String(rawHopDong?.text || rawHopDong).trim() : '') || (getSafeCellValue(row, 4) ? String(getSafeCellValue(row, 4)).trim() : '');
 
       updatedInfo = {
         rowNumber,
@@ -688,10 +753,11 @@ export async function updateRecordInExcel(filePath, { msgId, plateNumber, tripDa
         date: parseDateSafe(getSafeCellValue(row, colNgay)),
         time: getSafeCellValue(row, colGio),
         wasteName: getSafeCellValue(row, colTen),
-        source,
+        source: rowSource,
         oldWeight,
         newWeight,
         plateNumber: getSafeCellValue(row, colBienSo),
+        highlightedYellow: Boolean(highlightYellow),
       };
 
       // Cập nhật khối lượng (số nguyên hoặc chuỗi)
@@ -703,6 +769,10 @@ export async function updateRecordInExcel(filePath, { msgId, plateNumber, tripDa
         if (!oldNote.includes(newNote)) {
           row.getCell(colGhiChu).value = oldNote ? `${oldNote} (${newNote})` : newNote;
         }
+      }
+
+      if (highlightYellow) {
+        applyYellowHighlightToRow(row);
       }
 
       row.commit();
@@ -960,5 +1030,7 @@ export default {
   getWorkingWorksheet,
   normalizeDateToISO,
   findRecordInExcel,
+  applyYellowHighlightToRow,
+  SUSPECT_YELLOW_FILL,
   EXCEL_COLUMNS,
 };

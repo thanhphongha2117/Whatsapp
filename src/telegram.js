@@ -98,19 +98,29 @@ export class TelegramBot {
       }
     }
 
-    const signal = options.signal || createTimeoutSignal(timeoutMs);
+    const doFetch = async () => {
+      const signal = options.signal || createTimeoutSignal(timeoutMs);
+      const res = await fetch(`${this.baseUrl}/${method}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(params),
+        signal,
+      });
+      const data = await res.json();
+      if (!data.ok) {
+        throw new Error(`Telegram API Error [${method}]: ${data.description} (code: ${data.error_code})`);
+      }
+      return data.result;
+    };
 
-    const res = await fetch(`${this.baseUrl}/${method}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(params),
-      signal,
-    });
-    const data = await res.json();
-    if (!data.ok) {
-      throw new Error(`Telegram API Error [${method}]: ${data.description} (code: ${data.error_code})`);
+    if (method === 'getUpdates' || options.noRetry || options.signal) {
+      return doFetch();
     }
-    return data.result;
+
+    return withTelegramRetry(doFetch, {
+      maxAttempts: options.maxAttempts || 3,
+      baseDelayMs: options.retryDelayMs !== undefined ? options.retryDelayMs : 1500,
+    });
   }
 
   /**
