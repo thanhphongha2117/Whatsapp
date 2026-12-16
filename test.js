@@ -325,6 +325,55 @@ async function runTests() {
   assert(morningReportMsg.includes('*Nước thải về từ 8h ngày 3/11 đến 8h ngày 4/11: 10.090 kg (2 chuyến)*'), 'Tiêu đề ca sáng thay "sáng nay" bằng ngày cụ thể "3/11 đến 8h ngày 4/11"');
   assert(!morningReportMsg.includes('sáng nay'), 'Tiêu đề ca sáng không còn chứa chữ "sáng nay"');
 
+  // Kiểm thử hiển thị trung bình 1 ngày của nước thải khác trong 7 ngày và 30 ngày (reporter.js)
+  const avgMixedMsg = formatReportMessage({
+    ...mockReportData,
+    sevenDayTotal: 90000,
+    sevenDayTrips: 14,
+    sevenDaySepticTotal: 20000,
+    sevenDaySepticTrips: 4,
+    sevenDayOtherTotal: 70000,
+    sevenDayOtherTrips: 10,
+    thirtyDayTotal: 360000,
+    thirtyDayTrips: 60,
+    thirtyDaySepticTotal: 60000,
+    thirtyDaySepticTrips: 10,
+    thirtyDayOtherTotal: 300000,
+    thirtyDayOtherTrips: 50,
+  });
+  assert(
+    avgMixedMsg.includes('+ Bể phốt: 20.000 kg (4 chuyến) | Khác: 70.000 kg (10 chuyến, TB 10.000 kg/ngày)'),
+    '7 ngày qua hiển thị đúng trung bình 1 ngày của nước thải khác (70.000 / 7 = 10.000 kg/ngày)'
+  );
+  assert(
+    avgMixedMsg.includes('+ Bể phốt: 60.000 kg (10 chuyến) | Khác: 300.000 kg (50 chuyến, TB 10.000 kg/ngày)'),
+    '30 ngày qua hiển thị đúng trung bình 1 ngày của nước thải khác (300.000 / 30 = 10.000 kg/ngày)'
+  );
+
+  const avgOtherOnlyMsg = formatReportMessage({
+    ...mockReportData,
+    sevenDayTotal: 35000,
+    sevenDayTrips: 7,
+    sevenDaySepticTotal: 0,
+    sevenDaySepticTrips: 0,
+    sevenDayOtherTotal: 35000,
+    sevenDayOtherTrips: 7,
+    thirtyDayTotal: 150000,
+    thirtyDayTrips: 30,
+    thirtyDaySepticTotal: 0,
+    thirtyDaySepticTrips: 0,
+    thirtyDayOtherTotal: 150000,
+    thirtyDayOtherTrips: 30,
+  });
+  assert(
+    avgOtherOnlyMsg.includes('+ Nước thải khác: 35.000 kg (7 chuyến, TB 5.000 kg/ngày)'),
+    '7 ngày qua chỉ có nước thải khác vẫn hiển thị TB 1 ngày (5.000 kg/ngày)'
+  );
+  assert(
+    avgOtherOnlyMsg.includes('+ Nước thải khác: 150.000 kg (30 chuyến, TB 5.000 kg/ngày)'),
+    '30 ngày qua chỉ có nước thải khác vẫn hiển thị TB 1 ngày (5.000 kg/ngày)'
+  );
+
   // 5.4: Nhận diện tin nhắn báo cáo theo ca để xóa tin nhắn cũ ngày hôm trước
   const morningReportText = '*Nước thải về từ 8h ngày 02/11 đến 8h sáng nay: 10.090 kg (2 chuyến)*\n• Cty Alpha: 6.090 kg\n- Tổng 7 ngày qua: 85.000 kg (18 chuyến)\nTổng 30 ngày qua: 340.000 kg (72 chuyến)';
   const newMorningReportText = '*Nước thải về từ 8h ngày 3/11 đến 8h ngày 4/11: 10.090 kg (2 chuyến)*\n• Cty Alpha: 6.090 kg\n- Tổng 7 ngày qua: 85.000 kg (18 chuyến)\nTổng 30 ngày qua: 340.000 kg (72 chuyến)';
@@ -584,6 +633,34 @@ async function runTests() {
   assert(isSepticWaste('Hút bể phốt') === true, 'isSepticWaste nhận diện đúng "Hút bể phốt"');
   assert(isSepticWaste('Dung dịch nước CNC thải') === false, 'isSepticWaste phân loại nước CNC là nước thải khác');
   assert(isSepticWaste('Nước thải nhiễm TPNH') === false, 'isSepticWaste phân loại SEVT là nước thải khác');
+
+  // Kiểm thử trung bình 1 ngày của nước thải khác khi tra cứu khoảng ngày qua Telegram (query.js)
+  const testAvgExcelPath = path.resolve(config.PROJECT_DIR, './data/test_other_avg.xlsx');
+  if (fs.existsSync(testAvgExcelPath)) fs.unlinkSync(testAvgExcelPath);
+  const avgWb = await initExcel(testAvgExcelPath);
+  await appendRecords(avgWb, [
+    { date: '09/11/2026', time: '09:00', wasteName: 'Hút bể phốt', source: 'Cty A', weight: 6000, plateNumber: '99C-12436', msgId: 'avg-1' },
+    { date: '09/11/2026', time: '10:00', wasteName: 'Nước thải CNC', source: 'Cty B', weight: 14000, plateNumber: '99C-04155', msgId: 'avg-2' },
+    { date: '10/11/2026', time: '09:00', wasteName: 'Nước thải TPNH', source: 'Cty C', weight: 7000, plateNumber: '99C-09755', msgId: 'avg-3' },
+  ]);
+  await saveExcel(avgWb, testAvgExcelPath);
+
+  const q7AvgRes = await executeRegexQuery('7 ngày qua', testAvgExcelPath, now10Nov);
+  assert(
+    q7AvgRes.includes('<b>Nước thải khác:</b> 21.000 kg (2 chuyến, TB 3.000 kg/ngày)'),
+    'Tra cứu 7 ngày qua qua Telegram hiển thị đúng trung bình 1 ngày của nước thải khác (21.000 / 7 = 3.000 kg/ngày)'
+  );
+  const q30AvgRes = await executeRegexQuery('30 ngày qua', testAvgExcelPath, now10Nov);
+  assert(
+    q30AvgRes.includes('<b>Nước thải khác:</b> 21.000 kg (2 chuyến, TB 700 kg/ngày)'),
+    'Tra cứu 30 ngày qua qua Telegram hiển thị đúng trung bình 1 ngày của nước thải khác (21.000 / 30 = 700 kg/ngày)'
+  );
+  const q24hAvgRes = await executeRegexQuery('24h qua', testAvgExcelPath, now10Nov);
+  assert(
+    q24hAvgRes.includes('7.000 kg nước thải (1 chuyến)') && q24hAvgRes.includes('100% là nước thải khác') && !q24hAvgRes.includes('TB '),
+    'Tra cứu 24h qua (1 ngày) hiển thị đúng chuyến trong 24h và không lặp lại TB kg/ngày'
+  );
+  if (fs.existsSync(testAvgExcelPath)) fs.unlinkSync(testAvgExcelPath);
 
   // ──────────────────────────────────────────────
   // TEST 13: Cơ chế Gửi bù & Nhận diện ngày thực tế của chuyến hàng (resolveTripDate)

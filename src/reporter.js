@@ -357,15 +357,39 @@ export function formatReportMessage(reportData) {
     }
   }
 
+  const appendPeriodSummary = (label, total, trips, septicTotal, septicTrips, otherTotal, otherTrips, days) => {
+    lines.push(`${label}: ${formatNumber(total)} kg (${trips} chuyến)`);
+    const otherAvg = formatNumber(otherTotal / days);
+    if (septicTrips > 0 && otherTrips > 0) {
+      lines.push(
+        `  + Bể phốt: ${formatNumber(septicTotal)} kg (${septicTrips} chuyến) | Khác: ${formatNumber(otherTotal)} kg (${otherTrips} chuyến, TB ${otherAvg} kg/ngày)`
+      );
+    } else if (otherTrips > 0) {
+      lines.push(`  + Nước thải khác: ${formatNumber(otherTotal)} kg (${otherTrips} chuyến, TB ${otherAvg} kg/ngày)`);
+    }
+  };
+
   lines.push('');
-  lines.push(`- Tổng 7 ngày qua: ${formatNumber(sevenDayTotal)} kg (${sevenDayTrips} chuyến)`);
-  if (sevenDaySepticTrips > 0 && sevenDayOtherTrips > 0) {
-    lines.push(`  + Bể phốt: ${formatNumber(sevenDaySepticTotal)} kg (${sevenDaySepticTrips} chuyến) | Khác: ${formatNumber(sevenDayOtherTotal)} kg (${sevenDayOtherTrips} chuyến)`);
-  }
-  lines.push(`Tổng 30 ngày qua: ${formatNumber(thirtyDayTotal)} kg (${thirtyDayTrips} chuyến)`);
-  if (thirtyDaySepticTrips > 0 && thirtyDayOtherTrips > 0) {
-    lines.push(`  + Bể phốt: ${formatNumber(thirtyDaySepticTotal)} kg (${thirtyDaySepticTrips} chuyến) | Khác: ${formatNumber(thirtyDayOtherTotal)} kg (${thirtyDayOtherTrips} chuyến)`);
-  }
+  appendPeriodSummary(
+    '- Tổng 7 ngày qua',
+    sevenDayTotal,
+    sevenDayTrips,
+    sevenDaySepticTotal,
+    sevenDaySepticTrips,
+    sevenDayOtherTotal,
+    sevenDayOtherTrips,
+    7
+  );
+  appendPeriodSummary(
+    'Tổng 30 ngày qua',
+    thirtyDayTotal,
+    thirtyDayTrips,
+    thirtyDaySepticTotal,
+    thirtyDaySepticTrips,
+    thirtyDayOtherTotal,
+    thirtyDayOtherTrips,
+    30
+  );
 
   // KIỂM SOÁT NGƯỢC 1: Đối soát 4 xe bồn của công ty Sao Sáng
   const tankerCodes = ['04155', '09755', '09228', '12650'];

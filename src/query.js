@@ -589,15 +589,23 @@ export async function executeRegexQuery(queryText, excelPath = config.EXCEL_PATH
       byDay[d].count++;
     }
 
+    let rangeDaysCount = parsed.rangeDays || 0;
+    if (rangeDaysCount <= 0 && parsed.startDate && parsed.endDate) {
+      const diffMs = Math.abs(parsed.endDate.getTime() - parsed.startDate.getTime());
+      rangeDaysCount = Math.max(1, Math.round(diffMs / (24 * 60 * 60 * 1000)));
+    }
+    const otherDailyAvgText =
+      rangeDaysCount > 1 ? `, TB ${formatNumber(otherWeight / rangeDaysCount)} kg/ngày` : '';
+
     lines.push('');
     lines.push(`👉 <b>Tổng cộng:</b> ${formatNumber(subTotalWeight)} kg nước thải (${matchedEntries.length} chuyến)`);
     if (septicTrips > 0 && otherTrips > 0) {
       lines.push(`   • <b>Nước thải bể phốt:</b> ${formatNumber(septicWeight)} kg (${septicTrips} chuyến)`);
-      lines.push(`   • <b>Nước thải khác:</b> ${formatNumber(otherWeight)} kg (${otherTrips} chuyến)`);
+      lines.push(`   • <b>Nước thải khác:</b> ${formatNumber(otherWeight)} kg (${otherTrips} chuyến${otherDailyAvgText})`);
     } else if (septicTrips > 0) {
       lines.push(`   • <i>(100% là nước thải bể phốt)</i>`);
     } else if (otherTrips > 0) {
-      lines.push(`   • <i>(100% là nước thải khác)</i>`);
+      lines.push(`   • <i>(100% là nước thải khác${otherDailyAvgText})</i>`);
     }
     lines.push('');
     if (parsed.rangeDays <= 1) {
