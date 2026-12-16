@@ -2,7 +2,7 @@
 // Module phân tích câu hỏi tự nhiên tiếng Việt và tra cứu số liệu chuyến xe từ Excel
 
 import { readExcelForReport, parseDateSafe } from './excel.js';
-import { cleanCompanyName, formatNumber, formatShortDate, isSepticWaste } from './reporter.js';
+import { cleanCompanyName, formatNumber, formatEstimatedM3, formatShortDate, isSepticWaste } from './reporter.js';
 import { normalizePlate, normalizePlateDigitsForMatch } from './formatters.js';
 import { callGeminiApi } from './processor.js';
 import { parseWeightNumber } from './classifier.js';
@@ -595,7 +595,7 @@ export async function executeRegexQuery(queryText, excelPath = config.EXCEL_PATH
       rangeDaysCount = Math.max(1, Math.round(diffMs / (24 * 60 * 60 * 1000)));
     }
     const otherDailyAvgText =
-      rangeDaysCount > 1 ? `, TB ${formatNumber(otherWeight / rangeDaysCount)} kg/ngày` : '';
+      rangeDaysCount > 1 ? `, TB ${formatEstimatedM3(otherWeight / rangeDaysCount)} m³/ngày tạm tính` : '';
 
     lines.push('');
     lines.push(`👉 <b>Tổng cộng:</b> ${formatNumber(subTotalWeight)} kg nước thải (${matchedEntries.length} chuyến)`);

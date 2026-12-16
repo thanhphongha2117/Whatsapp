@@ -25,7 +25,7 @@ import {
 } from './src/database.js';
 import { normalizeWeight, isCompanyTanker, classifyWeight, validateRecordSanity } from './src/classifier.js';
 import { initExcel, appendRecords, saveExcel, revokeRecordInExcel, updateRecordInExcel, readExcelForReport, formatDateToDMY, parseDateSafe } from './src/excel.js';
-import { calculateShiftReport, formatReportMessage, formatNumber, isReportMessageForShift, formatShortDate, isSepticWaste } from './src/reporter.js';
+import { calculateShiftReport, formatReportMessage, formatNumber, formatEstimatedM3, isReportMessageForShift, formatShortDate, isSepticWaste } from './src/reporter.js';
 import { parseGeminiResponse, QuotaExhaustedError, resolveTripDate, formatDateToISO } from './src/processor.js';
 import { parseMessageDateTime } from './src/scraper.js';
 import { parseQueryText, executeQuery, parseVietnameseNumber, executeRegexQuery } from './src/query.js';
@@ -325,6 +325,13 @@ async function runTests() {
   assert(morningReportMsg.includes('*Nước thải về từ 8h ngày 3/11 đến 8h ngày 4/11: 10.090 kg (2 chuyến)*'), 'Tiêu đề ca sáng thay "sáng nay" bằng ngày cụ thể "3/11 đến 8h ngày 4/11"');
   assert(!morningReportMsg.includes('sáng nay'), 'Tiêu đề ca sáng không còn chứa chữ "sáng nay"');
 
+  // Kiểm thử quy đổi khối lượng trung bình sang m³ tạm tính (1 số sau dấu phẩy)
+  assert(formatEstimatedM3(10000) === '10,0', 'formatEstimatedM3(10000) -> "10,0"');
+  assert(formatEstimatedM3(700) === '0,7', 'formatEstimatedM3(700) -> "0,7"');
+  assert(formatEstimatedM3(20000 / 30) === '0,7', 'formatEstimatedM3(20000/30) làm tròn 1 số sau dấu phẩy -> "0,7"');
+  assert(formatEstimatedM3(0) === '0,0', 'formatEstimatedM3(0) -> "0,0"');
+  assert(formatEstimatedM3(1234567) === '1.234,6', 'formatEstimatedM3(1234567) -> "1.234,6"');
+
   // Kiểm thử hiển thị trung bình 1 ngày của nước thải khác trong 7 ngày và 30 ngày (reporter.js)
   const avgMixedMsg = formatReportMessage({
     ...mockReportData,
@@ -342,12 +349,12 @@ async function runTests() {
     thirtyDayOtherTrips: 50,
   });
   assert(
-    avgMixedMsg.includes('+ Bể phốt: 20.000 kg (4 chuyến) | Khác: 70.000 kg (10 chuyến, TB 10.000 kg/ngày)'),
-    '7 ngày qua hiển thị đúng trung bình 1 ngày của nước thải khác (70.000 / 7 = 10.000 kg/ngày)'
+    avgMixedMsg.includes('+ Bể phốt: 20.000 kg (4 chuyến) | Khác: 70.000 kg (10 chuyến, TB 10,0 m³/ngày tạm tính)'),
+    '7 ngày qua hiển thị đúng trung bình 1 ngày của nước thải khác (70.000 / 7 / 1000 = 10,0 m³/ngày tạm tính)'
   );
   assert(
-    avgMixedMsg.includes('+ Bể phốt: 60.000 kg (10 chuyến) | Khác: 300.000 kg (50 chuyến, TB 10.000 kg/ngày)'),
-    '30 ngày qua hiển thị đúng trung bình 1 ngày của nước thải khác (300.000 / 30 = 10.000 kg/ngày)'
+    avgMixedMsg.includes('+ Bể phốt: 60.000 kg (10 chuyến) | Khác: 300.000 kg (50 chuyến, TB 10,0 m³/ngày tạm tính)'),
+    '30 ngày qua hiển thị đúng trung bình 1 ngày của nước thải khác (300.000 / 30 / 1000 = 10,0 m³/ngày tạm tính)'
   );
 
   const avgOtherOnlyMsg = formatReportMessage({
@@ -366,12 +373,12 @@ async function runTests() {
     thirtyDayOtherTrips: 30,
   });
   assert(
-    avgOtherOnlyMsg.includes('+ Nước thải khác: 35.000 kg (7 chuyến, TB 5.000 kg/ngày)'),
-    '7 ngày qua chỉ có nước thải khác vẫn hiển thị TB 1 ngày (5.000 kg/ngày)'
+    avgOtherOnlyMsg.includes('+ Nước thải khác: 35.000 kg (7 chuyến, TB 5,0 m³/ngày tạm tính)'),
+    '7 ngày qua chỉ có nước thải khác vẫn hiển thị TB 1 ngày (5,0 m³/ngày tạm tính)'
   );
   assert(
-    avgOtherOnlyMsg.includes('+ Nước thải khác: 150.000 kg (30 chuyến, TB 5.000 kg/ngày)'),
-    '30 ngày qua chỉ có nước thải khác vẫn hiển thị TB 1 ngày (5.000 kg/ngày)'
+    avgOtherOnlyMsg.includes('+ Nước thải khác: 150.000 kg (30 chuyến, TB 5,0 m³/ngày tạm tính)'),
+    '30 ngày qua chỉ có nước thải khác vẫn hiển thị TB 1 ngày (5,0 m³/ngày tạm tính)'
   );
 
   // 5.4: Nhận diện tin nhắn báo cáo theo ca để xóa tin nhắn cũ ngày hôm trước
@@ -647,18 +654,18 @@ async function runTests() {
 
   const q7AvgRes = await executeRegexQuery('7 ngày qua', testAvgExcelPath, now10Nov);
   assert(
-    q7AvgRes.includes('<b>Nước thải khác:</b> 21.000 kg (2 chuyến, TB 3.000 kg/ngày)'),
-    'Tra cứu 7 ngày qua qua Telegram hiển thị đúng trung bình 1 ngày của nước thải khác (21.000 / 7 = 3.000 kg/ngày)'
+    q7AvgRes.includes('<b>Nước thải khác:</b> 21.000 kg (2 chuyến, TB 3,0 m³/ngày tạm tính)'),
+    'Tra cứu 7 ngày qua qua Telegram hiển thị đúng trung bình 1 ngày của nước thải khác (21.000 / 7 / 1000 = 3,0 m³/ngày tạm tính)'
   );
   const q30AvgRes = await executeRegexQuery('30 ngày qua', testAvgExcelPath, now10Nov);
   assert(
-    q30AvgRes.includes('<b>Nước thải khác:</b> 21.000 kg (2 chuyến, TB 700 kg/ngày)'),
-    'Tra cứu 30 ngày qua qua Telegram hiển thị đúng trung bình 1 ngày của nước thải khác (21.000 / 30 = 700 kg/ngày)'
+    q30AvgRes.includes('<b>Nước thải khác:</b> 21.000 kg (2 chuyến, TB 0,7 m³/ngày tạm tính)'),
+    'Tra cứu 30 ngày qua qua Telegram hiển thị đúng trung bình 1 ngày của nước thải khác (21.000 / 30 / 1000 = 0,7 m³/ngày tạm tính)'
   );
   const q24hAvgRes = await executeRegexQuery('24h qua', testAvgExcelPath, now10Nov);
   assert(
     q24hAvgRes.includes('7.000 kg nước thải (1 chuyến)') && q24hAvgRes.includes('100% là nước thải khác') && !q24hAvgRes.includes('TB '),
-    'Tra cứu 24h qua (1 ngày) hiển thị đúng chuyến trong 24h và không lặp lại TB kg/ngày'
+    'Tra cứu 24h qua (1 ngày) hiển thị đúng chuyến trong 24h và không lặp lại TB m³/ngày tạm tính'
   );
   if (fs.existsSync(testAvgExcelPath)) fs.unlinkSync(testAvgExcelPath);
 

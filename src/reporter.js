@@ -54,6 +54,20 @@ export function formatNumber(num) {
 }
 
 /**
+ * Quy đổi khối lượng kg sang m³ tạm tính (chia cho 1000) và định dạng 1 chữ số sau dấu phẩy (VD: 10000 -> "10,0", 700 -> "0,7")
+ * @param {number} kg
+ * @returns {string}
+ */
+export function formatEstimatedM3(kg) {
+  if (kg == null || isNaN(kg)) return '0,0';
+  const m3 = Math.max(0, Number(kg)) / 1000;
+  const rounded = Math.round((m3 + Number.EPSILON) * 10) / 10;
+  const [intPart, decPart = '0'] = rounded.toFixed(1).split('.');
+  const formattedInt = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return `${formattedInt},${decPart}`;
+}
+
+/**
  * Định dạng ngày ngắn gọn d/m (VD: "03/11" -> "3/11", "04/11" -> "4/11")
  * @param {string|Date} val
  * @returns {string}
@@ -359,13 +373,13 @@ export function formatReportMessage(reportData) {
 
   const appendPeriodSummary = (label, total, trips, septicTotal, septicTrips, otherTotal, otherTrips, days) => {
     lines.push(`${label}: ${formatNumber(total)} kg (${trips} chuyến)`);
-    const otherAvg = formatNumber(otherTotal / days);
+    const otherAvgM3 = formatEstimatedM3(otherTotal / days);
     if (septicTrips > 0 && otherTrips > 0) {
       lines.push(
-        `  + Bể phốt: ${formatNumber(septicTotal)} kg (${septicTrips} chuyến) | Khác: ${formatNumber(otherTotal)} kg (${otherTrips} chuyến, TB ${otherAvg} kg/ngày)`
+        `  + Bể phốt: ${formatNumber(septicTotal)} kg (${septicTrips} chuyến) | Khác: ${formatNumber(otherTotal)} kg (${otherTrips} chuyến, TB ${otherAvgM3} m³/ngày tạm tính)`
       );
     } else if (otherTrips > 0) {
-      lines.push(`  + Nước thải khác: ${formatNumber(otherTotal)} kg (${otherTrips} chuyến, TB ${otherAvg} kg/ngày)`);
+      lines.push(`  + Nước thải khác: ${formatNumber(otherTotal)} kg (${otherTrips} chuyến, TB ${otherAvgM3} m³/ngày tạm tính)`);
     }
   };
 
@@ -755,6 +769,7 @@ export async function sendReportToWhatsApp(page, messageText) {
 export default {
   copyToWindowsClipboard,
   formatNumber,
+  formatEstimatedM3,
   formatShortDate,
   cleanCompanyName,
   isSepticWaste,
