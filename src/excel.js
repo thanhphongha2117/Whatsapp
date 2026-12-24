@@ -560,7 +560,7 @@ export function normalizeDateToISO(dateVal) {
  * @param {object} criteria
  * @returns {Promise<object|null>}
  */
-export async function findRecordInExcel(filePath, { msgId, plateNumber, tripDate, weight } = {}) {
+export async function findRecordInExcel(filePath, { msgId, plateNumber, tripDate, weight, wasteName } = {}) {
   if (!fs.existsSync(filePath)) return null;
 
   const workbook = new ExcelJS.Workbook();
@@ -576,6 +576,7 @@ export async function findRecordInExcel(filePath, { msgId, plateNumber, tripDate
   });
 
   const colNgay = findColIndex(headers, ['ngày tiếp nhận', 'ngày', 'date'], 2);
+  const colTen = findColIndex(headers, ['tên chất thải', 'ten chat thai', 'chất thải'], 5);
   const colKhoiLuong = findColIndex(headers, ['khối lượng', 'khoi luong', 'kg', 'sl'], 7);
   const colBienSo = findColIndex(headers, ['biển số xe', 'bien so xe', 'biển số', 'xe'], 8);
   const colMsgId = findColIndex(headers, ['msg id', 'id'], 12);
@@ -583,6 +584,7 @@ export async function findRecordInExcel(filePath, { msgId, plateNumber, tripDate
   const cleanTargetId = msgId ? (String(msgId).split('_').length >= 3 ? String(msgId).split('_')[2] : String(msgId)) : '';
   const targetPlate = plateNumber ? normalizePlate(plateNumber).replace(/[^0-9]/g, '') : '';
   const normTargetDate = tripDate ? normalizeDateToISO(tripDate) : '';
+  const targetWasteNorm = wasteName ? String(wasteName).trim().toLowerCase() : '';
   const hasTargetWeight = weight !== undefined && weight !== null && String(weight).trim() !== '';
   const targetWeightNum = hasTargetWeight ? parseInt(String(weight).replace(/\D/g, ''), 10) : NaN;
 
@@ -595,6 +597,7 @@ export async function findRecordInExcel(filePath, { msgId, plateNumber, tripDate
     const rowPlateRaw = String(getSafeCellValue(row, colBienSo) || '').trim();
     const rowPlateDigits = rowPlateRaw ? normalizePlate(rowPlateRaw).replace(/[^0-9]/g, '') : '';
     const rowDateISO = normalizeDateToISO(getSafeCellValue(row, colNgay));
+    const rowWasteNorm = colTen ? String(getSafeCellValue(row, colTen) || '').trim().toLowerCase() : '';
     const rawWeight = getSafeCellValue(row, colKhoiLuong);
     const weightStr = String(rawWeight?.text || rawWeight || '').trim();
     const numWeight = parseInt(weightStr.replace(/\D/g, ''), 10);
@@ -603,14 +606,16 @@ export async function findRecordInExcel(filePath, { msgId, plateNumber, tripDate
     if (cleanTargetId && (rowMsgId === msgId || cleanRowId === cleanTargetId)) {
       const plateOk = !targetPlate || !rowPlateDigits || rowPlateDigits === targetPlate || rowPlateDigits.includes(targetPlate) || targetPlate.includes(rowPlateDigits);
       const dateOk = !normTargetDate || !rowDateISO || rowDateISO === normTargetDate;
+      const wasteOk = !targetWasteNorm || !rowWasteNorm || rowWasteNorm === targetWasteNorm;
       const weightOk = !hasTargetWeight || isNaN(targetWeightNum) || numWeight === targetWeightNum;
-      if (plateOk && dateOk && weightOk) {
+      if (plateOk && dateOk && wasteOk && weightOk) {
         matched = true;
       }
     } else if (!cleanTargetId && targetPlate) {
       const dateOk = !normTargetDate || rowDateISO === normTargetDate;
+      const wasteOk = !targetWasteNorm || !rowWasteNorm || rowWasteNorm === targetWasteNorm;
       const weightOk = !hasTargetWeight || isNaN(targetWeightNum) || numWeight === targetWeightNum;
-      if (rowPlateDigits && rowPlateDigits.includes(targetPlate) && dateOk && weightOk) {
+      if (rowPlateDigits && rowPlateDigits.includes(targetPlate) && dateOk && wasteOk && weightOk) {
         matched = true;
       }
     }

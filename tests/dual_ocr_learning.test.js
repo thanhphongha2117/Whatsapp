@@ -13,10 +13,12 @@ import {
   recordOcrCorrection,
   getRelevantOcrCorrections,
   findOcrConfusionMatch,
+  createPendingConfirmation,
 } from '../src/database.js';
 import {
   buildCorrectionFewShotParts,
   callSecondOcrModel,
+  crossVerifyRecordsWithSecondOcr,
   processMessage,
 } from '../src/processor.js';
 import { initExcel, appendRecords, saveExcel, getWorkingWorksheet } from '../src/excel.js';
@@ -390,6 +392,158 @@ async function main() {
     } finally {
       global.fetch = origFetch;
     }
+  });
+
+  // 5. Phiếu nhiều dòng cùng biển số xe (Jang Won & Shining Star 23/12)
+  await runTest('5.1. Dual-OCR ghép đúng theo từng tên chất thải trên phiếu nhiều dòng cùng biển số (không ghép nhầm vào dòng 1)', async () => {
+    const jangWonAi1 = [
+      { msgId: 'JW_2312', wasteName: 'Giẻ lau dính TPNH', weight: 'R550', plateNumber: '99H-02090', needsConfirmation: false, suspect: false },
+      { msgId: 'JW_2312', wasteName: 'Cặn sơn', weight: 'R305', plateNumber: '99H-02090', needsConfirmation: false, suspect: false },
+      { msgId: 'JW_2312', wasteName: 'Bùn thải nguy hại', weight: 4726, plateNumber: '99H-02090', needsConfirmation: false, suspect: false },
+      { msgId: 'JW_2312', wasteName: 'Nhựa thải nhiễm TPNH, nhựa JIG thải', weight: 'R175', plateNumber: '99H-02090', needsConfirmation: false, suspect: false },
+      { msgId: 'JW_2312', wasteName: 'Nước axit tẩy thải', weight: 1550, plateNumber: '99H-02090', needsConfirmation: false, suspect: false },
+      { msgId: 'JW_2312', wasteName: 'Kim loại magie nhiễm dầu', weight: 'R726', plateNumber: '99H-02090', needsConfirmation: false, suspect: false },
+    ];
+
+    // Kịch bản A: AI2 chỉ đọc ra dòng đầu tiên (550 kg) -> không được chặn giả 5 dòng sau
+    const jwSingle = jangWonAi1.map((r) => ({ ...r }));
+    await crossVerifyRecordsWithSecondOcr(
+      jwSingle,
+      { msgId: 'JW_2312', text: '', sender: 'Dũng sứt Lấy Hàng Sao Sáng' },
+      { enableDualOcr: true, dualOcrFn: async () => ({ model: 'gemini-2.5-pro', entries: [{ waste_name: 'Giẻ lau dính TPNH', weight_kg: 550, plate_number: '99H-02090' }] }) }
+    );
+    assert.strictEqual(jwSingle.filter((r) => r.needsConfirmation).length, 0);
+
+    // Kịch bản B: AI2 đọc đủ 6 dòng (và đọc đúng Kim loại magie = 226 thay vì 726) -> chỉ chặn duy nhất dòng Kim loại magie
+    const jwFull = jangWonAi1.map((r) => ({ ...r }));
+    await crossVerifyRecordsWithSecondOcr(
+      jwFull,
+      { msgId: 'JW_2312', text: '', sender: 'Dũng sứt Lấy Hàng Sao Sáng' },
+      {
+        enableDualOcr: true,
+        dualOcrFn: async () => ({
+          model: 'gemini-2.5-pro',
+          entries: [
+            { waste_name: 'Giẻ lau dính TPNH', weight_kg: 550, plate_number: '99H-02090' },
+            { waste_name: 'Cặn sơn', weight_kg: 305, plate_number: '' },
+            { waste_name: 'Bùn thải nguy hại', weight_kg: 4726, plate_number: '' },
+            { waste_name: 'Nhựa thải nhiễm TPNH, nhựa JIG thải', weight_kg: 175, plate_number: '' },
+            { waste_name: 'Nước axit tẩy thải', weight_kg: 1550, plate_number: '' },
+            { waste_name: 'Kim loại magie nhiễm dầu', weight_kg: 226, plate_number: '' },
+          ],
+        }),
+      }
+    );
+    const jwFlagged = jwFull.filter((r) => r.needsConfirmation);
+    assert.strictEqual(jwFlagged.length, 1);
+    assert.strictEqual(jwFlagged[0].wasteName, 'Kim loại magie nhiễm dầu');
+    assert.strictEqual(jwFlagged[0].rawWeight, 726);
+    assert.strictEqual(jwFlagged[0].proposedWeight, 226);
+
+    // Kịch bản C: Shining Star 2 dòng (5000 + R245) cùng xe 99C-08173 -> cả 2 khớp, không chặn
+    const ssRecs = [
+      { msgId: 'SS_2312', wasteName: 'Nước mực in thải', weight: 5000, plateNumber: '99C-08173', needsConfirmation: false, suspect: false },
+      { msgId: 'SS_2312', wasteName: 'Giẻ lau dính dầu', weight: 'R245', plateNumber: '99C-08173', needsConfirmation: false, suspect: false },
+    ];
+    await crossVerifyRecordsWithSecondOcr(
+      ssRecs,
+      { msgId: 'SS_2312', text: '', sender: 'A Hoan QL lấy hàng SS' },
+      {
+        enableDualOcr: true,
+        dualOcrFn: async () => ({
+          model: 'gemini-2.5-pro',
+          entries: [
+            { waste_name: 'Nước mực in thải', weight_kg: 5000, plate_number: '99C-08173' },
+            { waste_name: 'Giẻ lau dính dầu', weight_kg: 245, plate_number: '' },
+          ],
+        }),
+      }
+    );
+    assert.strictEqual(ssRecs.filter((r) => r.needsConfirmation).length, 0);
+  });
+
+  await runTest('5.2. Phiếu nhiều dòng tạo riêng pending_confirmations cho từng chất thải và duyệt Telegram không bị chặn ghi đè', async () => {
+    const dbPath = path.join(TEST_DIR, 'multi_pending.db');
+    const excelPath = path.join(TEST_DIR, 'multi_pending.xlsx');
+    assertTestPathSafety(dbPath);
+    assertTestPathSafety(excelPath);
+
+    const wb = await initExcel(excelPath);
+    await appendRecords(wb, [
+      {
+        msgId: 'SS_MULTI_1',
+        date: '2026-12-23',
+        time: '17:40',
+        source: 'C.T.Y Shining Star',
+        wasteName: 'Nước mực in thải',
+        weight: 5000,
+        plateNumber: '99C-08173',
+      },
+    ]);
+    await saveExcel(wb, excelPath);
+
+    const db = initDB(dbPath);
+    const id1 = createPendingConfirmation(db, {
+      msgId: 'SS_MULTI_1',
+      date: '2026-12-23',
+      time: '17:40',
+      wasteName: 'Giẻ lau dính dầu',
+      source: 'C.T.Y Shining Star',
+      plateNumber: '99C-08173',
+      rawWeight: '245',
+      proposedWeight: '245',
+      reason: 'Hai mô hình AI đọc lệch nhau',
+    });
+    const id1Dup = createPendingConfirmation(db, {
+      msgId: 'SS_MULTI_1',
+      date: '2026-12-23',
+      time: '17:40',
+      wasteName: 'Giẻ lau dính dầu',
+      source: 'C.T.Y Shining Star',
+      plateNumber: '99C-08173',
+      rawWeight: '245',
+      proposedWeight: '245',
+      reason: 'Hai mô hình AI đọc lệch nhau',
+    });
+    const id2 = createPendingConfirmation(db, {
+      msgId: 'SS_MULTI_1',
+      date: '2026-12-23',
+      time: '17:40',
+      wasteName: 'Cặn sơn',
+      source: 'C.T.Y Shining Star',
+      plateNumber: '99C-08173',
+      rawWeight: '305',
+      proposedWeight: '305',
+      reason: 'Hai mô hình AI đọc lệch nhau',
+    });
+    assert.strictEqual(id1Dup, id1, 'Cùng msgId + cùng chất thải + cùng biển số phải dedup');
+    assert.notStrictEqual(id2, id1, 'Cùng msgId nhưng khác chất thải PHẢI tạo pending riêng');
+
+    const mockBot = {
+      sendMessage: async () => ({ message_id: 1 }),
+      answerCallbackQuery: async () => ({ ok: true }),
+    };
+
+    const ok1 = await handleConfirmationCallback(
+      mockBot,
+      { data: `conf_appr:${id1}`, message: { chat: { id: '7575292185' } } },
+      db,
+      excelPath
+    );
+    const ok2 = await handleConfirmationCallback(
+      mockBot,
+      { data: `conf_appr:${id2}`, message: { chat: { id: '7575292185' } } },
+      db,
+      excelPath
+    );
+    assert.strictEqual(ok1, true);
+    assert.strictEqual(ok2, true);
+
+    const wbAfter = new ExcelJS.Workbook();
+    await wbAfter.xlsx.readFile(excelPath);
+    const wsAfter = getWorkingWorksheet(wbAfter);
+    assert.strictEqual(wsAfter.rowCount, 4, `Phải có 1 header + 3 dòng dữ liệu, thực tế=${wsAfter.rowCount}`);
+    closeDB(db);
   });
 
   console.log('\n======================================================================');

@@ -784,14 +784,26 @@ export function getSessionAuditStats(db, startDate, endDate, groupName = null) {
 export function createPendingConfirmation(db, data) {
   if (!db || !data) return null;
 
-  // Chống nhân đôi pending nếu cùng tin nhắn đang chờ xử lý
+  // Chống nhân đôi pending nếu cùng tin nhắn VÀ cùng loại chất thải / biển số đang chờ xử lý
+  // (hỗ trợ phiếu nhiều dòng chất thải chung 1 msg_id không bị nuốt mất các dòng từ thứ 2 trở đi)
   if (data.msgId) {
     const clean = extractCleanMsgId(data.msgId);
-    const existing = db.prepare(`
-      SELECT id FROM pending_confirmations 
-      WHERE (msg_id = ? OR msg_id = ?) AND status IN ('pending', 'waiting_input')
-      ORDER BY id DESC LIMIT 1
-    `).get(data.msgId, clean);
+    const wasteNorm = String(data.wasteName || '').trim().toLowerCase();
+    const plateNorm = String(data.plateNumber || '').trim().toLowerCase();
+    const existing = wasteNorm
+      ? db.prepare(`
+          SELECT id FROM pending_confirmations 
+          WHERE (msg_id = ? OR msg_id = ?)
+            AND LOWER(TRIM(COALESCE(waste_name, ''))) = ?
+            AND LOWER(TRIM(COALESCE(plate_number, ''))) = ?
+            AND status IN ('pending', 'waiting_input')
+          ORDER BY id DESC LIMIT 1
+        `).get(data.msgId, clean, wasteNorm, plateNorm)
+      : db.prepare(`
+          SELECT id FROM pending_confirmations 
+          WHERE (msg_id = ? OR msg_id = ?) AND status IN ('pending', 'waiting_input')
+          ORDER BY id DESC LIMIT 1
+        `).get(data.msgId, clean);
     if (existing) {
       return existing.id;
     }

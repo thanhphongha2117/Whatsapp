@@ -7,7 +7,7 @@ import { fileURLToPath } from 'url';
 import { initDB, close as closeDB } from '../src/database.js';
 import { listFailedCases, replayFailedCases, exportFailedCasesToFixtures } from '../src/failed_cases.js';
 import { parseTimeRange, parseQueryText } from '../src/query.js';
-import { resolveTripDate } from '../src/processor.js';
+import { resolveTripDate, crossVerifyRecordsWithSecondOcr } from '../src/processor.js';
 import { initExcel } from '../src/excel.js';
 import {
   classifyWeight,
@@ -159,6 +159,43 @@ export const USER_FEEDBACK_REPLAY_HANDLERS = {
       const expectedDigits = expected.replace(/[^0-9]/g, '');
       if (normalizePlateDigitsForMatch(input) !== expectedDigits) {
         return { ok: false, reason: `normalizePlateDigitsForMatch("${input}") ra "${normalizePlateDigitsForMatch(input)}", kỳ vọng "${expectedDigits}"` };
+      }
+    }
+    return { ok: true };
+  },
+
+  uf_multi_row_dual_ocr: async (spec) => {
+    for (const slip of spec.slips || []) {
+      // Kịch bản A: AI2 chỉ trả về dòng đầu tiên -> không được gắn cờ lệch giả cho dòng 2..N
+      const recSingle = slip.ai1.map((r) => ({ ...r, needsConfirmation: false, suspect: false }));
+      await crossVerifyRecordsWithSecondOcr(
+        recSingle,
+        { msgId: slip.msgId, text: '', sender: 'Test' },
+        { enableDualOcr: true, dualOcrFn: async () => ({ model: 'gemini-2.5-pro', entries: slip.ai2SingleRow }) }
+      );
+      for (const r of recSingle) {
+        if (r.needsConfirmation) {
+          return { ok: false, reason: `[${slip.name}] AI2 trả 1 dòng nhưng dòng "${r.wasteName}" bị chặn nhầm: ${r.confirmationReason}` };
+        }
+      }
+
+      // Kịch bản B: AI2 trả đủ dòng -> chỉ dòng lệch thật (nếu có) mới bị giữ lại
+      const recFull = slip.ai1.map((r) => ({ ...r, needsConfirmation: false, suspect: false }));
+      await crossVerifyRecordsWithSecondOcr(
+        recFull,
+        { msgId: slip.msgId, text: '', sender: 'Test' },
+        { enableDualOcr: true, dualOcrFn: async () => ({ model: 'gemini-2.5-pro', entries: slip.ai2FullRows }) }
+      );
+      const flagged = recFull.filter((r) => r.needsConfirmation);
+      if (slip.expectedRealMismatchWaste) {
+        if (flagged.length !== 1 || flagged[0].wasteName !== slip.expectedRealMismatchWaste) {
+          return { ok: false, reason: `[${slip.name}] Kỳ vọng chỉ chặn "${slip.expectedRealMismatchWaste}" nhưng thực tế: ${flagged.map((f) => f.wasteName).join(', ')}` };
+        }
+        if (slip.expectedProposedWeight && flagged[0].proposedWeight !== slip.expectedProposedWeight) {
+          return { ok: false, reason: `[${slip.name}] Kỳ vọng proposedWeight=${slip.expectedProposedWeight} nhưng ra ${flagged[0].proposedWeight}` };
+        }
+      } else if (flagged.length > 0) {
+        return { ok: false, reason: `[${slip.name}] Kỳ vọng khớp hết nhưng lại chặn: ${flagged.map((f) => f.wasteName).join(', ')}` };
       }
     }
     return { ok: true };

@@ -924,7 +924,8 @@ export async function callSecondOcrModel({
   const fewShot = buildCorrectionFewShotParts(corrections);
   const crossPrompt = [
     'ĐỌC ĐỘC LẬP SỐ KHỐI LƯỢNG & BIỂN SỐ XE TRÊN CHỨNG TỪ CHẤT THẢI.',
-    'Soi thật kỹ các chữ số viết tay (đặc biệt phân biệt số 0 viết hẹp với số 1 hoặc 6, ví dụ 4000 vs 4100).',
+    'Nếu biên bản có NHIỀU dòng chất thải có ghi số lượng, BẮT BUỘC liệt kê ĐẦY ĐỦ TẤT CẢ các dòng từ trên xuống dưới (kể cả khi cột biển số ở các dòng sau để trống — vẫn giữ nguyên biển số chung của phiếu). TUYỆT ĐỐI KHÔNG chỉ đọc mỗi dòng đầu tiên.',
+    'Soi thật kỹ các chữ số viết tay (đặc biệt phân biệt số 0 viết hẹp với số 1 hoặc 6, ví dụ 4000 vs 4100; số 2 với số 7, ví dụ 226 vs 726).',
     'Nếu ghi đơn vị m3 / m³ / khối thì quy đổi 1 m³ = 1000 kg.',
     fewShot.textNotes || '',
     contextText ? `Tin nhắn đi kèm: "${contextText.trim()}"` : '',
@@ -997,6 +998,107 @@ export async function callSecondOcrModel({
   return null;
 }
 
+function normalizeWasteNameForMatch(name) {
+  return String(name || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function wasteNameSimilarity(a, b) {
+  const na = normalizeWasteNameForMatch(a);
+  const nb = normalizeWasteNameForMatch(b);
+  if (!na || !nb) return 0;
+  if (na === nb) return 1;
+  if (na.includes(nb) || nb.includes(na)) return 0.9;
+  const tokA = new Set(na.split(' ').filter((t) => t.length >= 2));
+  const tokB = new Set(nb.split(' ').filter((t) => t.length >= 2));
+  if (tokA.size === 0 || tokB.size === 0) return 0;
+  let inter = 0;
+  for (const t of tokA) {
+    if (tokB.has(t)) inter++;
+  }
+  return inter / Math.max(tokA.size, tokB.size);
+}
+
+/**
+ * Ghép cặp đúng dòng chất thải giữa AI1 và AI2 (tránh lỗi phiếu nhiều dòng cùng biển số xe
+ * bị luôn ghép nhầm vào dòng đầu tiên m2Entries[0]).
+ */
+export function matchSecondOcrEntry(record, recordIndex, totalRecords, m2Entries, usedM2Indices, contextText = '') {
+  if (!Array.isArray(m2Entries) || m2Entries.length === 0) return null;
+
+  const rPlateDigits = normalizePlate(record.plateNumber || '').replace(/[^0-9]/g, '');
+  const plateMatches = (e) => {
+    if (!rPlateDigits) return true;
+    const p = normalizePlate(e.plate_number || '', contextText).replace(/[^0-9]/g, '');
+    if (!p) return true; // Phiếu nhiều dòng thường chỉ ghi biển số ở dòng 1
+    return p === rPlateDigits || p.includes(rPlateDigits) || rPlateDigits.includes(p);
+  };
+
+  // Phiếu 1 dòng: giữ nguyên tương thích ngược với các test/caller cũ
+  if (totalRecords === 1) {
+    if (rPlateDigits && m2Entries.length > 1) {
+      const byPlate = m2Entries.find((e) => {
+        const p = normalizePlate(e.plate_number || '', contextText).replace(/[^0-9]/g, '');
+        return p && (p === rPlateDigits || p.includes(rPlateDigits) || rPlateDigits.includes(p));
+      });
+      if (byPlate) return byPlate;
+    }
+    return m2Entries[0];
+  }
+
+  // Ưu tiên 1: Khớp theo độ tương đồng tên chất thải trong các dòng AI2 chưa dùng (ưu tiên gần vị trí recordIndex khi bằng điểm)
+  let bestIdx = -1;
+  let bestScore = 0;
+  let bestDist = Infinity;
+  for (let j = 0; j < m2Entries.length; j++) {
+    if (usedM2Indices.has(j)) continue;
+    const e = m2Entries[j];
+    const sim = wasteNameSimilarity(record.wasteName, e.waste_name || '');
+    if (sim < 0.5) continue;
+    const bonus = plateMatches(e) ? 0.05 : -0.2;
+    const score = sim + bonus;
+    const dist = Math.abs(j - recordIndex);
+    if (score > bestScore || (score === bestScore && dist < bestDist)) {
+      bestScore = score;
+      bestIdx = j;
+      bestDist = dist;
+    }
+  }
+  if (bestIdx !== -1) {
+    usedM2Indices.add(bestIdx);
+    return m2Entries[bestIdx];
+  }
+
+  // Ưu tiên 2: Nếu AI2 trả về đủ số dòng và thiếu waste_name ở ít nhất 1 bên -> ghép theo đúng vị trí
+  if (m2Entries.length === totalRecords && !usedM2Indices.has(recordIndex)) {
+    const cand = m2Entries[recordIndex];
+    const hasBothNames = Boolean(
+      normalizeWasteNameForMatch(record.wasteName) && normalizeWasteNameForMatch(cand?.waste_name)
+    );
+    if (cand && plateMatches(cand) && !hasBothNames) {
+      usedM2Indices.add(recordIndex);
+      return cand;
+    }
+  }
+
+  // Ưu tiên 3: Nếu AI2 chỉ trả về 1 dòng cho phiếu nhiều dòng -> KHÔNG ép so dòng 1 với các dòng 2..N
+  if (m2Entries.length === 1 && !usedM2Indices.has(0) && recordIndex === 0) {
+    const cand = m2Entries[0];
+    if (!normalizeWasteNameForMatch(cand?.waste_name) && plateMatches(cand)) {
+      usedM2Indices.add(0);
+      return cand;
+    }
+  }
+
+  return null;
+}
+
 /**
  * Đối chiếu chéo kết quả Model 1 với Model 2 và kho kinh nghiệm lỗi đã sửa.
  * - Khớp số cân -> giữ nguyên tự động ghi Excel.
@@ -1028,6 +1130,7 @@ export async function crossVerifyRecordsWithSecondOcr(records, message, {
 
   const m2Entries = Array.isArray(secondRes?.entries) ? secondRes.entries : [];
   const modelLabel = secondRes?.model || secondRes?.provider || 'AI2';
+  const usedM2Indices = new Set();
 
   for (let i = 0; i < records.length; i++) {
     const r = records[i];
@@ -1037,16 +1140,7 @@ export async function crossVerifyRecordsWithSecondOcr(records, message, {
     if (w1 <= 0) continue;
 
     if (m2Entries.length > 0) {
-      const rPlateDigits = normalizePlate(r.plateNumber || '').replace(/[^0-9]/g, '');
-      let m2 = null;
-      if (rPlateDigits && m2Entries.length > 1) {
-        m2 = m2Entries.find((e) => {
-          const p = normalizePlate(e.plate_number || '', message.text || '').replace(/[^0-9]/g, '');
-          return p && (p === rPlateDigits || p.includes(rPlateDigits) || rPlateDigits.includes(p));
-        }) || m2Entries[i];
-      } else {
-        m2 = m2Entries[i] || (m2Entries.length === 1 ? m2Entries[0] : null);
-      }
+      const m2 = matchSecondOcrEntry(r, i, records.length, m2Entries, usedM2Indices, message.text || '');
 
       if (m2) {
         const m2Class = classifyWeight(
@@ -1106,6 +1200,7 @@ export default {
   applyMultiRowTruckWeightCheck,
   buildCorrectionFewShotParts,
   callSecondOcrModel,
+  matchSecondOcrEntry,
   crossVerifyRecordsWithSecondOcr,
   extractSourceFromContextText,
   parseGeminiResponse,

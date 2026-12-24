@@ -166,6 +166,74 @@
           ["15714", "29C-15714"]
         ]
       }
+    },
+    {
+      "caseKey": "uf_06_multi_row_dual_ocr_collision",
+      "category": "user_feedback_bug",
+      "sourceModule": "user_feedback:24-12-2026",
+      "reportedBy": "Quản lý / Người dùng",
+      "feedbackDate": "2026-12-24",
+      "msgId": "3A08FF37C18F6F7A7AB8",
+      "date": "23/12/2026",
+      "time": "16:33",
+      "sender": "Dũng sứt Lấy Hàng Sao Sáng / A Hoan QL lấy hàng SS",
+      "source": "CÔNG TY TNHH JANG WON TECH VINA & C.T.Y Shining Star",
+      "plateNumber": "99H-02090 / 99C-08173",
+      "wasteName": "Jang Won: Giẻ lau dính TPNH (R550), Cặn sơn (R305), Bùn thải nguy hại (4726), Nhựa thải (R175), Nước axit tẩy thải (1550), Kim loại magie nhiễm dầu (R226 — AI1 đọc nhầm 726); Shining Star: Nước mực in thải (5000), Giẻ lau dính dầu (R245)",
+      "extractedSummary": "Trước sửa: Chỉ ghi dòng đầu tiên (Jang Won: R550; Shining Star: 5000). Toàn bộ các dòng sau bị Dual-OCR ghép nhầm với dòng 1 -> gắn cờ lệch giả (305 vs 550, 4726 vs 550, 175 vs 550, 1550 vs 550, 726 vs 550; 245 vs 5000), và createPendingConfirmation chỉ lưu 1 pending/msg_id nên nuốt mất 4 dòng sau của Jang Won.",
+      "text": "Góp ý quản lý: Phiếu nhiều loại chất thải chỉ ghi mỗi dòng đầu (Jang Won 23/12 thiếu Cặn sơn R305, Bùn thải R4726, Nhựa thải R175, Nước axit 1550, Kim loại magie R226; Shining Star 23/12 thiếu Giẻ lau dính dầu R245).",
+      "errorMessage": "3 lỗi liên hoàn trên phiếu nhiều chất thải cùng biển số xe: (1) crossVerifyRecordsWithSecondOcr ghép cặp AI1-AI2 theo plate_number trước waste_name và ép fallback m2Entries[0], khiến dòng 2..N bị so sai với dòng 1 (550/5000) và chặn không ghi Excel; (2) Prompt AI2 chưa ép liệt kê đầy đủ tất cả các dòng; (3) createPendingConfirmation khử trùng chỉ theo msg_id nên nuốt mất 4/5 dòng chờ xác nhận của Jang Won, và findRecordInExcel/executeConfirmPending thiếu lọc wasteName nên chặn khi duyệt dòng 2 trên cùng phiếu. Ghi chú phụ: ảnh gốc Jang Won dòng Kim loại magie nhiễm dầu viết tay là 226 kg (AI1 đọc nhầm 726 kg).",
+      "expectedBehavior": "Đối chiếu chéo AI1-AI2 theo đúng từng tên chất thải (không dùng lại 1 dòng AI2 cho nhiều dòng AI1, không ép so dòng 1 của AI2 với dòng 2..N). Khi dòng nào lệch thật (như 726 vs 226) thì mỗi dòng có 1 pending_confirmations riêng theo (msg_id, waste_name, plate_number) và duyệt Telegram ghi bổ sung đủ vào Excel.",
+      "status": "fixed",
+      "regressionCheckId": "UF-06",
+      "replaySpec": {
+        "handler": "uf_multi_row_dual_ocr",
+        "slips": [
+          {
+            "name": "Jang Won 23/12/2026 (6 dòng, xe 99H-02090)",
+            "msgId": "3A08FF37C18F6F7A7AB8",
+            "plateNumber": "99H-02090",
+            "ai1": [
+              { "wasteName": "Giẻ lau dính TPNH", "weight": "R550", "plateNumber": "99H-02090" },
+              { "wasteName": "Cặn sơn", "weight": "R305", "plateNumber": "99H-02090" },
+              { "wasteName": "Bùn thải nguy hại", "weight": 4726, "plateNumber": "99H-02090" },
+              { "wasteName": "Nhựa thải nhiễm TPNH, nhựa JIG thải", "weight": "R175", "plateNumber": "99H-02090" },
+              { "wasteName": "Nước axit tẩy thải", "weight": 1550, "plateNumber": "99H-02090" },
+              { "wasteName": "Kim loại magie nhiễm dầu", "weight": "R726", "plateNumber": "99H-02090" }
+            ],
+            "ai2SingleRow": [
+              { "waste_name": "Giẻ lau dính TPNH", "weight_kg": 550, "plate_number": "99H-02090" }
+            ],
+            "ai2FullRows": [
+              { "waste_name": "Giẻ lau dính TPNH", "weight_kg": 550, "plate_number": "99H-02090" },
+              { "waste_name": "Cặn sơn", "weight_kg": 305, "plate_number": "99H-02090" },
+              { "waste_name": "Bùn thải nguy hại", "weight_kg": 4726, "plate_number": "99H-02090" },
+              { "waste_name": "Nhựa thải nhiễm TPNH, nhựa JIG thải", "weight_kg": 175, "plate_number": "99H-02090" },
+              { "waste_name": "Nước axit tẩy thải", "weight_kg": 1550, "plate_number": "99H-02090" },
+              { "waste_name": "Kim loại magie nhiễm dầu", "weight_kg": 226, "plate_number": "99H-02090" }
+            ],
+            "expectedRealMismatchWaste": "Kim loại magie nhiễm dầu",
+            "expectedProposedWeight": 226
+          },
+          {
+            "name": "Shining Star 23/12/2026 (2 dòng, xe 99C-08173)",
+            "msgId": "3AE9E97AD1C30C910559",
+            "plateNumber": "99C-08173",
+            "ai1": [
+              { "wasteName": "Nước mực in thải", "weight": 5000, "plateNumber": "99C-08173" },
+              { "wasteName": "Giẻ lau dính dầu", "weight": "R245", "plateNumber": "99C-08173" }
+            ],
+            "ai2SingleRow": [
+              { "waste_name": "Nước mực in thải", "weight_kg": 5000, "plate_number": "99C-08173" }
+            ],
+            "ai2FullRows": [
+              { "waste_name": "Nước mực in thải", "weight_kg": 5000, "plate_number": "99C-08173" },
+              { "waste_name": "Giẻ lau dính dầu", "weight_kg": 245, "plate_number": "99C-08173" }
+            ],
+            "expectedRealMismatchWaste": null
+          }
+        ]
+      }
     }
   ]
 }

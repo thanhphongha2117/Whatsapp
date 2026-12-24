@@ -214,6 +214,7 @@ async function executeConfirmPending(bot, chatId, db, excelPath, pending, { targ
     msgId: pending.msg_id,
     plateNumber: pending.plate_number,
     tripDate: pending.trip_date,
+    wasteName: pending.waste_name,
     weight: parsedWeight,
   });
 
@@ -245,6 +246,7 @@ async function executeConfirmPending(bot, chatId, db, excelPath, pending, { targ
     msgId: pending.msg_id,
     plateNumber: pending.plate_number,
     tripDate: pending.trip_date,
+    wasteName: pending.waste_name,
   });
 
   const isMultiTripSheetHold = /tổng khối lượng toàn phiếu/i.test(pending.reason || '');
@@ -282,6 +284,7 @@ async function executeConfirmPending(bot, chatId, db, excelPath, pending, { targ
     msgId: pending.msg_id,
     plateNumber: pending.plate_number,
     tripDate: pending.trip_date,
+    wasteName: pending.waste_name,
     weight: parsedWeight,
   });
 
