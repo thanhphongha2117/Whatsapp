@@ -16,7 +16,7 @@ import {
   validateRecordSanity,
   MAX_TRUCK_WEIGHT_KG,
 } from '../src/classifier.js';
-import { pairMessages } from '../src/scraper.js';
+import { pairMessages, isLikelyFalseImageIcon } from '../src/scraper.js';
 import { extractSourceFromContextText } from '../src/processor.js';
 import { normalizePlate, normalizePlateDigitsForMatch } from '../src/formatters.js';
 import config from '../src/config.js';
@@ -196,6 +196,20 @@ export const USER_FEEDBACK_REPLAY_HANDLERS = {
         }
       } else if (flagged.length > 0) {
         return { ok: false, reason: `[${slip.name}] Kỳ vọng khớp hết nhưng lại chặn: ${flagged.map((f) => f.wasteName).join(', ')}` };
+      }
+    }
+    return { ok: true };
+  },
+
+  uf_false_blurry_image: (spec) => {
+    for (const fp of spec.falsePositives || []) {
+      if (!isLikelyFalseImageIcon({ ...fp, hasImage: true, imagePath: null })) {
+        return { ok: false, reason: `Không lọc được false-positive icon nhỏ: ${fp.msgId}` };
+      }
+    }
+    for (const rb of spec.realBlurryCases || []) {
+      if (isLikelyFalseImageIcon({ ...rb, hasImage: true, imagePath: null })) {
+        return { ok: false, reason: `Lọc nhầm ảnh mờ thật: ${rb.msgId}` };
       }
     }
     return { ok: true };

@@ -13,6 +13,7 @@ import {
   detectAmbiguityAndCollisions,
   assessMessagesQuality,
   saveImageToDisk,
+  isLikelyFalseImageIcon,
 } from '../src/scraper.js';
 import { main as runPipelineMain } from '../index.js';
 import { initDB, close as closeDB } from '../src/database.js';
@@ -567,6 +568,39 @@ async function runMuc3Tests() {
     report('Kiểm tra retry ảnh thất bại', false, err.message);
   } finally {
     globalThis.fetch = originalFetch;
+  }
+
+  // ------------------------------------------------------------
+  // TEST 12: Tin nhắn chữ nội bộ có icon @mention nhỏ (56 ký tự base64) -> KHÔNG báo nhầm ảnh mờ
+  // ------------------------------------------------------------
+  console.log('\n[TEST 12] Tin nhắn nội bộ có icon nhỏ (UF-07: không báo nhầm ảnh mờ):');
+  try {
+    const falseIconMsg = {
+      msgId: 'ACFF9207BE44FC5006CD8342D36C5223',
+      text: 'Xe nâng để lại cayi mai mang sang wb làm nhé a @E Công Kt Sao Sáng',
+      hasImage: true,
+      imageBase64: 'A'.repeat(56),
+      imagePath: null,
+    };
+    const realBlurryMsg = {
+      msgId: 'REAL_BLUR_1',
+      text: '26/12 xe 09755',
+      hasImage: true,
+      imageBase64: 'A'.repeat(1200),
+      imagePath: null,
+    };
+    const imageOnlyNoBase64 = {
+      msgId: 'REAL_BLUR_2',
+      text: '',
+      hasImage: true,
+      imageBase64: null,
+      imagePath: null,
+    };
+    report('Nhận diện đúng tin nhắn nội bộ kèm icon 56 ký tự base64 là false-positive', isLikelyFalseImageIcon(falseIconMsg) === true);
+    report('Không bỏ qua ảnh thật bị mờ (>= 500 ký tự base64)', isLikelyFalseImageIcon(realBlurryMsg) === false);
+    report('Không bỏ qua tin chỉ có ảnh mất base64', isLikelyFalseImageIcon(imageOnlyNoBase64) === false);
+  } catch (err) {
+    report('Kiểm tra isLikelyFalseImageIcon', false, err.message);
   }
 
   // ------------------------------------------------------------

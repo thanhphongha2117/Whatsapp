@@ -351,6 +351,22 @@ export function saveImageToDisk(base64Data, msgId, imagesDir = config.IMAGES_DIR
 }
 
 /**
+ * Nhận diện các trường hợp tin nhắn chữ bị gắn nhầm <img> nhỏ (icon @mention, emoji, pixel 1x1...)
+ * KHÔNG phải ảnh chứng từ bị mờ thật trên WhatsApp Web.
+ * @param {object} msg
+ * @returns {boolean}
+ */
+export function isLikelyFalseImageIcon(msg) {
+  if (!msg || typeof msg !== 'object') return false;
+  const hasText = Boolean(String(msg.text || '').trim());
+  const b64Len = typeof msg.imageBase64 === 'string'
+    ? msg.imageBase64.length
+    : (Number(msg.imageBase64Length) || 0);
+  // Ảnh chứng từ thật (kể cả thumbnail mờ) luôn >= 500 ký tự base64; icon inline (VD: 56 ký tự) trong tin nhắn chữ không phải ảnh chứng từ
+  return hasText && b64Len > 0 && b64Len < 500 && !msg.imagePath;
+}
+
+/**
  * Trích xuất Base64 từ phần tử <img> thông qua Canvas
  * @param {import('puppeteer-core').Page} page
  * @param {import('puppeteer-core').ElementHandle} imgElement
@@ -497,17 +513,48 @@ const extractVisibleRows = () => {
     }
 
     const imgs = Array.from(row.querySelectorAll('img'));
-    let targetImg = imgs.find((img) => img.src && img.src.startsWith('blob:'));
-    if (!targetImg && imgs.length > 0) {
+    const isCandidatePhoto = (img) => {
+      if (!img) return false;
+      const src = img.src || '';
+      if (!src) return false;
+      // Loại bỏ emoji, icon ký tự, ảnh nằm trong trích dẫn / mention (@tag)
+      if (img.classList && img.classList.contains('emoji')) return false;
+      if (img.hasAttribute && img.hasAttribute('data-plain-text')) return false;
+      if (/emoji|twemoji|whatsapp\.net\/v\/t61/i.test(src)) return false;
+      if (img.closest && img.closest('div[data-testid="quoted-message"], div[aria-label*="Quoted"], div[aria-label*="trích dẫn"], span[data-testid="quoted-mention"], .quoted-mention, [data-testid="mention"], [data-mention-id]')) {
+        return false;
+      }
+      const rectW = Math.max(img.naturalWidth || 0, img.width || 0, img.clientWidth || 0);
+      const rectH = Math.max(img.naturalHeight || 0, img.height || 0, img.clientHeight || 0);
+      const isTinyIcon = rectW > 0 && rectH > 0 && rectW < 80 && rectH < 80;
+      if (isTinyIcon) return false;
+
+      if (src.startsWith('blob:')) {
+        return true;
+      }
+      if (src.startsWith('data:image/')) {
+        const b64 = src.split(',')[1] || '';
+        // Ảnh placeholder 1x1 / icon mention / avatar inline (VD: 56 ký tự base64) KHÔNG phải ảnh chứng từ
+        if (b64.length < 500 && (rectW < 100 || rectH < 100)) {
+          return false;
+        }
+        return true;
+      }
+      return rectW >= 100 && rectH >= 100;
+    };
+
+    const candidateImgs = imgs.filter(isCandidatePhoto);
+    let targetImg = candidateImgs.find((img) => img.src && img.src.startsWith('blob:'));
+    if (!targetImg && candidateImgs.length > 0) {
       let maxArea = 0;
-      for (const img of imgs) {
-        const area = (img.naturalWidth || 0) * (img.naturalHeight || 0);
-        if (area > maxArea) {
+      for (const img of candidateImgs) {
+        const area = Math.max(img.naturalWidth || 0, img.width || 0, img.clientWidth || 0) *
+                     Math.max(img.naturalHeight || 0, img.height || 0, img.clientHeight || 0);
+        if (area >= maxArea) {
           maxArea = area;
           targetImg = img;
         }
       }
-      if (!targetImg) targetImg = imgs[imgs.length - 1];
     }
 
     const isRevoked = Boolean(
@@ -814,7 +861,24 @@ async function scrapeMessagesInternal(page, options = {}) {
             const row = document.querySelector(`#main div[data-id="${targetId}"]`);
             if (!row) return null;
             row.scrollIntoView({ behavior: 'instant', block: 'center' });
-            const imgs = Array.from(row.querySelectorAll('img'));
+            const imgs = Array.from(row.querySelectorAll('img')).filter((img) => {
+              const src = img.src || '';
+              if (!src) return false;
+              if (img.classList && img.classList.contains('emoji')) return false;
+              if (img.hasAttribute && img.hasAttribute('data-plain-text')) return false;
+              if (/emoji|twemoji/i.test(src)) return false;
+              if (img.closest && img.closest('div[data-testid="quoted-message"], div[aria-label*="Quoted"], div[aria-label*="trích dẫn"], span[data-testid="quoted-mention"], .quoted-mention, [data-testid="mention"], [data-mention-id]')) {
+                return false;
+              }
+              const w = Math.max(img.naturalWidth || 0, img.width || 0, img.clientWidth || 0);
+              const h = Math.max(img.naturalHeight || 0, img.height || 0, img.clientHeight || 0);
+              if (w > 0 && h > 0 && w < 80 && h < 80) return false;
+              if (src.startsWith('data:image/')) {
+                const b64 = src.split(',')[1] || '';
+                if (b64.length < 500 && (w < 100 || h < 100)) return false;
+              }
+              return src.startsWith('blob:') || src.startsWith('data:image/') || (w >= 100 && h >= 100);
+            });
             let blobImg = imgs.find((img) => img.src && img.src.startsWith('blob:'));
             if (!blobImg && imgs.length > 0) blobImg = imgs[imgs.length - 1];
             if (!blobImg || !blobImg.src) return null;
@@ -844,6 +908,11 @@ async function scrapeMessagesInternal(page, options = {}) {
         if (savedPath && fs.existsSync(savedPath)) {
           msg.imagePath = savedPath;
           downloadedImages.push({ msgId: msg.msgId, path: savedPath });
+        } else if (isLikelyFalseImageIcon(msg)) {
+          // Tin nhắn chữ có icon nhỏ (VD: @mention 56 ký tự base64) -> hạ cờ hasImage để không báo nhầm "ảnh mờ"
+          msg.hasImage = false;
+          msg.imageBase64 = null;
+          msg.imageFailed = false;
         } else {
           msg.imageFailed = true;
           failedImages.push({ msgId: msg.msgId, sender: msg.sender, time: msg.time, date: msg.date });
@@ -994,6 +1063,7 @@ export default {
   parsePrePlainText,
   parseMessageDateTime,
   saveImageToDisk,
+  isLikelyFalseImageIcon,
   extractImageBase64,
   generateMessageId,
   detectAmbiguityAndCollisions,

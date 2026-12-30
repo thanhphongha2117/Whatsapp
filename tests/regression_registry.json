@@ -112,6 +112,7 @@
     { "id": "UF-03", "title": "Góp ý QL: Phiếu 02/12 In Minh Đức — ghép tin dưới ảnh, tách Mã CTNH Cột F, chặn trọng lượng > 15 tấn (R25965)", "status": "fixed_guarded" },
     { "id": "UF-04", "title": "Góp ý QL: Xe hút duy nhất 99C-09755 (9755, 09755, 99*-09755)", "status": "fixed_guarded" },
     { "id": "UF-05", "title": "Góp ý QL: Đồng nhất biển số viết tắt 99C-12149 (12149) và các xe cố định khác", "status": "fixed_guarded" },
-    { "id": "UF-06", "title": "Góp ý QL: Phiếu nhiều chất thải (Jang Won & Shining Star 23/12) bị Dual-OCR ghép nhầm vào dòng đầu và createPendingConfirmation nuốt dòng sau", "status": "fixed_guarded" }
+    { "id": "UF-06", "title": "Góp ý QL: Phiếu nhiều chất thải (Jang Won & Shining Star 23/12) bị Dual-OCR ghép nhầm vào dòng đầu và createPendingConfirmation nuốt dòng sau", "status": "fixed_guarded" },
+    { "id": "UF-07", "title": "Góp ý QL: Tin nhắn chữ nội bộ có @mention (30/12 & 26/12) bị lấy nhầm icon 56 ký tự base64 và báo giả ảnh mờ", "status": "fixed_guarded" }
   ]
 }

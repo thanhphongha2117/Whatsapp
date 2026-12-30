@@ -234,6 +234,53 @@
           }
         ]
       }
+    },
+    {
+      "caseKey": "uf_07_false_blurry_image_mention",
+      "category": "user_feedback_bug",
+      "sourceModule": "user_feedback:30-12-2026",
+      "reportedBy": "Quản lý / Người dùng",
+      "feedbackDate": "2026-12-30",
+      "msgId": "ACFF9207BE44FC5006CD8342D36C5223",
+      "date": "30/12/2026",
+      "time": "14:27",
+      "sender": "Cương Thêm Sao Sáng",
+      "source": "Thông báo nội bộ",
+      "plateNumber": "",
+      "wasteName": "",
+      "extractedSummary": "Trước sửa: Bị gắn hasImage=true với imageBase64Length=56 -> báo nhầm 'Hình ảnh bị mờ hoặc lỗi giải mã media trên WhatsApp Web'",
+      "text": "Xe nâng để lại cayi mai mang sang wb làm nhé a @E Công Kt Sao Sáng",
+      "errorMessage": "Tin nhắn chữ nội bộ có tag @mention (@E Công Kt Sao Sáng) không có ảnh đính kèm nhưng scraper lấy nhầm thẻ <img> icon/placeholder nhỏ (56 ký tự base64) qua fallback imgs[imgs.length - 1], gây cảnh báo giả 'HÌNH ẢNH MỜ / KHÔNG ĐỌC ĐƯỢC CHỮ' (từng xảy ra tương tự ngày 26/12 ACAAFDC6B92271E4325E567B31993122).",
+      "expectedBehavior": "Loại bỏ các thẻ <img> emoji, @mention, trích dẫn và icon inline < 500 ký tự base64 (< 80px) khi dò ảnh chứng từ trong scraper.js; không báo nhầm ảnh mờ cho tin nhắn chữ nội bộ.",
+      "status": "fixed",
+      "regressionCheckId": "UF-07",
+      "replaySpec": {
+        "handler": "uf_false_blurry_image",
+        "falsePositives": [
+          {
+            "msgId": "ACFF9207BE44FC5006CD8342D36C5223",
+            "text": "Xe nâng để lại cayi mai mang sang wb làm nhé a @E Công Kt Sao Sáng",
+            "imageBase64Length": 56
+          },
+          {
+            "msgId": "ACAAFDC6B92271E4325E567B31993122",
+            "text": "T2 28/12 sắp xếp cho e xe nâng cần thấp+lxe nâng đi cayi bốc hàng hủy nhé @E Công Kt Sao Sáng",
+            "imageBase64Length": 56
+          }
+        ],
+        "realBlurryCases": [
+          {
+            "msgId": "REAL_BLUR_1",
+            "text": "26/12 xe 09755",
+            "imageBase64Length": 1200
+          },
+          {
+            "msgId": "REAL_BLUR_2",
+            "text": "",
+            "imageBase64Length": 0
+          }
+        ]
+      }
     }
   ]
 }
