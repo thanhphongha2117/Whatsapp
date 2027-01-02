@@ -501,14 +501,25 @@ Trả về JSON kết quả xác minh:
 
       record.weight = reclassified.weight;
       if (verifiedPlate) record.plateNumber = normalizePlate(verifiedPlate.trim());
-      record.suspect = false;
-      record.suspectReason = '';
-      record.verified = true;
-      record.highlightYellow = true;
-      record.verificationNote = verifiedNote || 'Đã xác minh lần 2';
-      // Verify thành công và hết nghi vấn -> tắt needsConfirmation
-      record.needsConfirmation = false;
-      record.confirmationReason = '';
+      const stillLowWeightLiquid = !reclassified.isSolidWaste
+        && numVerified <= 35
+        && !reclassified.isVolumeConverted
+        && !/(?:m3|m³|khối|mét\s*khối)/i.test(verifiedNote || '');
+      if (stillLowWeightLiquid) {
+        // Không được bỏ qua ngưỡng nghi ngờ <= 35 kg chưa xác nhận đối với chất thải lỏng
+        record.suspect = true;
+        record.needsConfirmation = true;
+        record.verified = false;
+      } else {
+        record.suspect = false;
+        record.suspectReason = '';
+        record.verified = true;
+        record.highlightYellow = true;
+        record.verificationNote = verifiedNote || 'Đã xác minh lần 2';
+        // Verify thành công và hết nghi vấn -> tắt needsConfirmation
+        record.needsConfirmation = false;
+        record.confirmationReason = '';
+      }
     } else {
       console.warn(`  ⚠️ Con số xác minh lần 2 không hợp lệ (${numVerified} kg), giữ nguyên đánh dấu suspect.`);
     }

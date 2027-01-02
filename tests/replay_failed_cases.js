@@ -214,6 +214,35 @@ export const USER_FEEDBACK_REPLAY_HANDLERS = {
     }
     return { ok: true };
   },
+
+  uf_hongxiang_solid_small_and_vol_tag: (spec) => {
+    const res = classifyWeight(
+      spec.weight,
+      spec.wasteName,
+      spec.plateNumber,
+      config.COMPANY_TANKERS,
+      config.WASTE_KEYWORDS
+    );
+    if (res.weight !== spec.expectedWeight || !res.isSolidWaste) {
+      return { ok: false, reason: `Kỳ vọng ${spec.expectedWeight} (isSolidWaste=true), thực tế: ${JSON.stringify(res)}` };
+    }
+    if (/m³|m3/i.test(res.unitNote || '') || /m³|m3/i.test(res.proposedUnitNote || '')) {
+      return { ok: false, reason: `Không được gắn đề xuất m³ cho chất thải rắn: ${res.unitNote}` };
+    }
+    if (spec.controlTankerSolidBig) {
+      const ctrl = classifyWeight(
+        spec.controlTankerSolidBig.weight,
+        spec.controlTankerSolidBig.wasteName,
+        spec.controlTankerSolidBig.plateNumber,
+        config.COMPANY_TANKERS,
+        config.WASTE_KEYWORDS
+      );
+      if (ctrl.weight !== spec.controlTankerSolidBig.expectedWeight) {
+        return { ok: false, reason: `Hồi quy xe bồn chuyến lớn: kỳ vọng ${spec.controlTankerSolidBig.expectedWeight}, thực tế ${ctrl.weight}` };
+      }
+    }
+    return { ok: true };
+  },
 };
 
 /**

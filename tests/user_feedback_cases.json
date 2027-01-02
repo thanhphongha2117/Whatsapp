@@ -281,6 +281,35 @@
           }
         ]
       }
+    },
+    {
+      "caseKey": "uf_08_hongxiang_gloves_34kg_not_34m3",
+      "category": "user_feedback_bug",
+      "sourceModule": "user_feedback:02-01-2027",
+      "reportedBy": "Quản lý / Người dùng",
+      "feedbackDate": "2027-01-02",
+      "msgId": "3AB2990DE8E2EF6590DE",
+      "date": "02/01/2027",
+      "time": "09:52",
+      "sender": "Phi Quản Lí Lấy Hàng Sao Sáng",
+      "source": "CÔNG TY TNHH HONGXIANG PRECISION MOULD",
+      "plateNumber": "99C-09755",
+      "wasteName": "Găng tay vải đã sử dụng",
+      "extractedSummary": "Trước sửa: Bị đổi thành 'Nước thải' 34 kg, gắn ghi chú 'Chưa rõ đơn vị (Đề xuất: 34 m³ = 34000 kg)' và báo cáo in '(34 m³)', cộng nhầm vào tổng nước thải (3.184 kg thay vì 3.150 kg).",
+      "text": "Góp ý quản lý: 34 trong ảnh là giẻ lau/găng tay đơn vị kg, không phải 34 m³ và không cộng vào nước thải.",
+      "errorMessage": "3 lỗi liên hoàn trên phiếu Hongxiang 02/01/2027: (1) classifyWeight thấy biển số kế thừa 99C-09755 nên coi 'Găng tay vải đã sử dụng' (34 kg) là chất thải lỏng, gắn sai đề xuất '34 m³', xóa tên gốc thành 'Nước thải' và bỏ tiền tố R; (2) verifySuspectRecord tắt nhầm needsConfirmation=false cho số <= 35 kg; (3) reporter.js & query.js bắt nhầm '34 m³' từ chuỗi cảnh báo 'Chưa rõ đơn vị (Đề xuất: 34 m³ = 34000 kg)'.",
+      "expectedBehavior": "Giữ nguyên tên 'Găng tay vải đã sử dụng', phân loại chất thải rắn 'R34' (không đề xuất 34 m³, không cộng vào tổng nước thải), verifySuspectRecord không bỏ qua ngưỡng <= 35 kg cho chất lỏng, và báo cáo/query không hiển thị '(34 m³)' từ chữ 'Đề xuất:'.",
+      "status": "fixed",
+      "regressionCheckId": "UF-08",
+      "replaySpec": {
+        "handler": "uf_hongxiang_solid_small_and_vol_tag",
+        "wasteName": "Găng tay vải đã sử dụng",
+        "weight": 34,
+        "plateNumber": "99C-09755",
+        "expectedWeight": "R34",
+        "controlTankerSolidBig": { "wasteName": "Bao bì cứng thải bằng kim loại", "weight": 3985, "plateNumber": "99C-04155", "expectedWeight": 3985 },
+        "falseProposalNote": "Chưa rõ đơn vị (Đề xuất: 34 m³ = 34000 kg)"
+      }
     }
   ]
 }

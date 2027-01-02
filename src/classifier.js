@@ -280,9 +280,15 @@ export function classifyWeight(
     }
   }
 
+  // Kiểm tra từ khóa rác/chất thải rắn và chất lỏng trước để không gắn nhầm đề xuất m³ cho vật rắn đi kèm xe bồn
+  const hasSolidKeyword = wasteKeywords.some((kw) => lowerName.includes(kw.toLowerCase()));
+  const isLiquid = isLiquidWasteName(lowerName);
+  const isSolidCandidate = hasSolidKeyword && !isLiquid;
+
   // Trường hợp 2: KHÔNG ghi rõ đơn vị m3, nhưng xe bồn hoặc chất thải lỏng bể phốt/nước thải ghi số nhỏ <= 35 (VD ghi "5")
   // TUYỆT ĐỐI KHÔNG TỰ ĐỘNG MÁY MÓC: Giữ nguyên số gốc, đề xuất quy đổi và BẬT CỜ HỎI Ý KIẾN QUẢN LÝ QUA TELEGRAM
-  const isSepticOrLiquid = isTanker || /nước|bể phốt|be phot|hút bể|axit|acid|dung dịch|bùn/i.test(lowerName);
+  // Lưu ý: KHÔNG áp dụng đề xuất m³ cho vật rắn thực thụ (giẻ lau, găng tay, bao bì...) đi kèm trên phiếu xe bồn
+  const isSepticOrLiquid = (isTanker && !isSolidCandidate) || /nước|bể phốt|be phot|hút bể|axit|acid|dung dịch|bùn/i.test(lowerName);
   if (!isVolumeConverted && isSepticOrLiquid && numericWeight > 0 && numericWeight <= 35) {
     needsConfirmation = true;
     proposedWeight = numericWeight * 1000;
@@ -295,18 +301,31 @@ export function classifyWeight(
   // - Luôn là chất thải dạng lỏng: Khối lượng là SỐ NGUYÊN (không có tiền tố R).
   // - BẮT BUỘC GIỮ NGUYÊN TÊN CHẤT THẢI THỰC TẾ trên phiếu (VD: "Hút bể dầu", "2016 nước thải nhiễm TPNH", "FECL3", "Bùn", "Dung dịch tẩy rửa", "Nước bể phốt", v.v.).
   // - Nếu là bùn thải -> chuẩn hóa về "Bùn".
-  // - Chỉ tự động đổi thành "Nước thải" nếu để trống tên hoặc phiếu bị ghi nhầm từ khóa "rác".
+  // - NGOẠI LỆ: Nếu dòng có từ khóa chất thải rắn (giẻ lau, găng tay, bao bì...) với khối lượng nhỏ lẻ (< 500 kg)
+  //   nằm chung phiếu xe bồn (VD: FECL3 3.150 kg + Găng tay vải 34 kg) -> giữ nguyên tên gốc & gắn tiền tố R để tách khỏi tổng nước thải.
+  // - Chỉ tự động đổi thành "Nước thải" nếu để trống tên hoặc chuyến lớn (>= 500 kg) ghi nhầm từ khóa "rác".
   if (isTanker) {
+    if (isSolidCandidate && numericWeight > 0 && numericWeight < 500) {
+      return {
+        weight: `R${numericWeight}`,
+        wasteType,
+        isCompanyTanker: false,
+        isSolidWaste: true,
+        unitNote,
+        isVolumeConverted,
+        needsConfirmation: false,
+        proposedWeight: numericWeight,
+        proposedUnitNote: '',
+        confirmationReason: '',
+        valueOf() { return this.weight; },
+      };
+    }
+
     let finalName = rawWasteName ? normalizeWasteName(rawWasteName) : 'Nước thải';
     if (finalName.toLowerCase().includes('bùn') || finalName.toLowerCase().includes('bun')) {
       finalName = 'Bùn';
-    } else {
-      const hasSolidKeyword = wasteKeywords.some((kw) => finalName.toLowerCase().includes(kw.toLowerCase()));
-      const isLiquid = isLiquidWasteName(finalName.toLowerCase());
-
-      if (hasSolidKeyword && !isLiquid) {
-        finalName = 'Nước thải';
-      }
+    } else if (isSolidCandidate) {
+      finalName = 'Nước thải';
     }
 
     return {
@@ -325,13 +344,7 @@ export function classifyWeight(
   }
 
   // Quy tắc 2 & 3: Xe ngoài hoặc không xác định xe
-  // Kiểm tra từ khóa rác thải rắn
-  const hasSolidKeyword = wasteKeywords.some((kw) => lowerName.includes(kw.toLowerCase()));
-
-  // Các loại chất lỏng rõ ràng không bao giờ là rác rắn (trừ vật rắn chỉ "dính/nhiễm dầu")
-  const isLiquid = isLiquidWasteName(lowerName);
-
-  if (hasSolidKeyword && !isLiquid) {
+  if (isSolidCandidate) {
     // Thêm tiền tố "R" vào trước khối lượng (VD: "R450")
     return {
       weight: `R${numericWeight}`,

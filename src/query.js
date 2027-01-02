@@ -685,7 +685,9 @@ export async function executeRegexQuery(queryText, excelPath = config.EXCEL_PATH
       const timeStr = item.time ? `${item.time} | ` : '';
 
       let volumeTag = '';
-      const noteStr = `${item.note || ''} ${item.unitNote || ''}`;
+      const noteStr = `${item.note || ''} ${item.unitNote || ''}`
+        .replace(/Chưa\s*rõ\s*đơn\s*vị\s*\([^)]*\)/gi, ' ')
+        .replace(/Đề\s*xuất\s*:[^)]*/gi, ' ');
       const volMatch = noteStr.match(/(\d+(?:[.,]\d+)?\s*(?:m3|m³|khối|mét\s*khối))/i);
       if (volMatch) {
         const cleanVol = volMatch[1].replace(/mét\s*khối|khối/i, 'm³').replace(/\s+/g, ' ').trim();
